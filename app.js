@@ -91,6 +91,31 @@ function syncNoBarcode(order = false, focus = false) {
   }
 }
 
+// Descrição sempre em MAIÚSCULAS e sem acentos (o teclado do celular costuma acentuar e capitalizar sozinho).
+function normalizeDescription(text) {
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ç/g, "c").replace(/Ç/g, "C").toUpperCase();
+}
+
+function bindDescriptionField(selector) {
+  const field = $(selector);
+  let composing = false;
+  field.setAttribute("autocapitalize", "characters");
+  field.setAttribute("autocorrect", "off");
+  field.setAttribute("spellcheck", "false");
+  const apply = () => {
+    const fixed = normalizeDescription(field.value);
+    if (fixed === field.value) return;
+    const end = field.selectionEnd;
+    const before = normalizeDescription(field.value.slice(0, end)).length;
+    field.value = fixed;
+    try { field.setSelectionRange(before, before); } catch (error) { /* campo sem cursor */ }
+  };
+  field.addEventListener("compositionstart", () => { composing = true; });
+  field.addEventListener("compositionend", () => { composing = false; apply(); });
+  field.addEventListener("input", () => { if (!composing) apply(); });
+  field.addEventListener("change", apply);
+}
+
 function bindProductLookup(inputSelector, descriptionSelector, statusSelector) {
   let timer;
   $(inputSelector).addEventListener("keydown", async event => {
@@ -150,8 +175,8 @@ async function fillProductDescription(inputSelector, descriptionSelector, status
     }
   }
   if (product && !originalDescription.trim()) {
-    descriptionInput.value = product.description;
-    descriptionInput.dataset.productDescription = product.description;
+    descriptionInput.value = normalizeDescription(product.description);
+    descriptionInput.dataset.productDescription = descriptionInput.value;
     showMessage(statusSelector, aliasNote + "Produto encontrado. Confira a descrição e informe a quantidade.");
     return true;
   }
@@ -330,6 +355,8 @@ function bindEvents() {
   $("#productCatalogNext").addEventListener("click", () => { catalogPage += 1; renderProductCatalog(); });
   $("#noBarcode").addEventListener("change", () => syncNoBarcode(false, true));
   $("#orderNoBarcode").addEventListener("change", () => syncNoBarcode(true, true));
+  bindDescriptionField("#description");
+  bindDescriptionField("#orderDescription");
   bindProductLookup("#barcode", "#description", "#formStatus");
   bindProductLookup("#orderBarcode", "#orderDescription", "#orderStatus");
   $("#loginForm").addEventListener("submit", login);
@@ -680,7 +707,7 @@ function repeatedBarcodes(items) {
 
 function collectItem(raw, statusSelector, requirePhoto) {
   let barcode = canonicalCode(raw.barcode);
-  const description = String(raw.description || "").trim();
+  const description = normalizeDescription(raw.description).replace(/\s+/g, " ").trim();
   const quantity = Number(raw.quantity);
   const photo = raw.photo || "";
   if (raw.noBarcode && description) barcode = NO_BARCODE_PREFIX + encodeURIComponent(description.normalize("NFC").toLocaleLowerCase("pt-BR").replace(/\s+/g, " "));
