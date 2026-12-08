@@ -225,9 +225,10 @@ async function loadProductCatalog() {
         if (!data || data.length < 500) break;
       }
     } catch (_) { photoWarning = true; }
+    const latestPrices = await loadLatestPrices();
     if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
-    catalogProducts = loaded.map(product => ({ ...product, photo_url: photos.get(product.barcode) || "" }));
-    $("#productCatalogStatus").textContent = photoWarning ? "Os produtos foram carregados, mas algumas fotos podem estar indisponíveis. Toque em Atualizar para tentar novamente." : "";
+    catalogProducts = loaded.map(product => ({ ...product, photo_url: photos.get(product.barcode) || "", price: latestPrices?.get(product.barcode) }));
+    $("#productCatalogStatus").textContent = photoWarning || !latestPrices ? "Os produtos foram carregados, mas algumas fotos ou preços podem estar indisponíveis. Toque em Atualizar para tentar novamente." : "";
     renderProductCatalog();
   } catch (_) {
     if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
@@ -330,6 +331,7 @@ function renderProductCatalog() {
     .map(product => "<tr><td><div class=\"thumb\">" + (validProductPhoto(product.photo_url)
       ? "<img loading=\"lazy\" src=\"" + escapeHtml(product.photo_url) + "\" alt=\"Foto de " + escapeHtml(product.description) + "\">"
       : "<span>Sem foto</span>") + "</div></td><td>" + escapeHtml(displayBarcode(product.barcode)) + "</td><td>" + escapeHtml(product.description) +
+      "</td><td>" + escapeHtml(formatUnitPrice(product.price)) +
       "</td><td>" + (codesByProduct.get(product.barcode) || []).map(code => "<span class=\"extra-code\">" + escapeHtml(code) +
       " <button type=\"button\" class=\"unlink-code\" data-code=\"" + escapeHtml(code) + "\" aria-label=\"Desvincular " + escapeHtml(code) + "\">×</button></span>").join(" ") +
       "</td><td>" + escapeHtml(product.updated_at ? formatDate(product.updated_at) : "-") + "</td></tr>").join("");
@@ -1169,11 +1171,14 @@ async function exportOrderExcel(order) {
 }
 
 function exportPdf(conference) {
+  // Preço só para quem pode ver (administrador e compras) e só em conferência, não em perdas.
+  const showPrice = canPrice() && conference.kind !== "loss";
+  const saved = prices.get(conference.id);
   printReport({
     title: conference.kind === "loss" ? "Registro de perdas" : "Conferência de mercadorias",
     meta: [[conference.kind === "loss" ? "Identificação" : "Nota", conference.invoice], ["Conferente", conference.inspector], ["Data", formatDate(conference.savedAt || conference.updatedAt)]],
-    headers: ["Código", "Descrição", "Qtd.", "Foto", "Observação"],
-    rows: conference.items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, item.photo ? `<img src="${item.photo}" alt="Foto">` : "Sem foto", escapeHtml(item.observation || "")]),
+    headers: ["Código", "Descrição", "Qtd.", ...(showPrice ? ["Preço de venda"] : []), "Foto", "Observação"],
+    rows: conference.items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, ...(showPrice ? [formatUnitPrice(saved?.get(item.barcode))] : []), item.photo ? `<img src="${item.photo}" alt="Foto">` : "Sem foto", escapeHtml(item.observation || "")]),
     footer: `${conference.items.length} itens · ${sumUnits(conference.items)} unidades`
   });
 }
@@ -1839,6 +1844,24 @@ function groupForPricing(items) {
     } else groups.set(item.barcode, { barcode: item.barcode, description: item.description, quantity: Number(item.quantity), photo: item.photo });
   }
   return [...groups.values()];
+}
+
+// Preço mais recente de cada produto, juntando os códigos extras no código principal.
+async function loadLatestPrices() {
+  const latest = new Map();
+  try {
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await supabaseClient.from("conference_prices").select("barcode, price, updated_at")
+        .order("updated_at", { ascending: false }).order("conference_id").order("barcode").range(offset, offset + 999);
+      if (error) return null;
+      for (const row of data || []) {
+        const code = canonicalCode(row.barcode);
+        if (!latest.has(code)) latest.set(code, Number(row.price));
+      }
+      if (!data || data.length < 1000) break;
+    }
+  } catch (_) { return null; }
+  return latest;
 }
 
 function priceInputText(value) { return value == null ? "" : Number(value).toFixed(2).replace(".", ","); }
