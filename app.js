@@ -30,6 +30,8 @@ let scanner = null;
 let scannerMode = "conference";
 let messageTimer = null;
 let lastComparison = null;
+let prices = new Map();  // id da conferência -> Map(código -> preço de venda)
+let pricing = null;      // conferência aberta na tela de preços
 const productLookups = new Map();
 // Códigos extras: vários códigos de barras do mesmo produto (comum em importados).
 let codeToProduct = new Map();
@@ -403,6 +405,14 @@ function bindEvents() {
   $("#ordersList").addEventListener("click", handleOrderAction);
   $("#orderSearch").addEventListener("input", renderOrders);
 
+  $("#priceItems").addEventListener("input", updatePriceCount);
+  $("#priceItems").addEventListener("keydown", focusNextPrice);
+  $("#priceOnlyMissing").addEventListener("change", filterPriceRows);
+  $("#savePrices").addEventListener("click", savePrices);
+  $("#exportPricesExcel").addEventListener("click", exportPricesExcel);
+  $("#closePrices").addEventListener("click", () => showView("history"));
+  window.addEventListener("beforeunload", (event) => { if (changedPrices().length) event.preventDefault(); });
+
   $("#runCompare").addEventListener("click", runComparison);
   $("#exportComparePdf").addEventListener("click", exportComparisonPdf);
   $("#createConferente").addEventListener("click", createConferente);
@@ -439,6 +449,9 @@ async function login(event) {
 }
 
 async function logout() {
+  if (changedPrices().length && !confirm("Há preços não salvos. Sair mesmo assim?")) return;
+  pricing = null;
+  prices = new Map();
   catalogRequest += 1;
   catalogProducts = [];
   codeToProduct = new Map();
@@ -488,7 +501,7 @@ async function loadProfile() {
 }
 
 async function loadRemoteData() {
-  await Promise.all([loadConferences(), loadOrders(), loadProductCodes()]);
+  await Promise.all([loadConferences(), loadOrders(), loadProductCodes(), loadPrices()]);
 }
 
 async function loadConferences() {
@@ -535,11 +548,12 @@ function syncSession() {
 
   const allowed = {
     conferente: ["new", "history", "losses"],
-    compras: ["orders"],
+    compras: ["orders", "history"],
     admin: ["new", "history", "losses", "orders", "compare", "products", "users"]
   }[role] || ["new", "history"];
 
   $$(".tab-button").forEach((button) => { button.hidden = !allowed.includes(button.dataset.view); });
+  $("#goToNew").hidden = role === "compras";
   const active = $(".tab-button.active");
   if (!active || active.hidden) showView(allowed[0]);
 }
@@ -552,6 +566,10 @@ function showView(name) {
   if (name === "products" && currentProfile?.role !== "admin") return;
   const targetButton = $(`.tab-button[data-view="${name}"]`);
   if (targetButton?.hidden) return;
+  if (pricing && name !== "prices") {
+    if (changedPrices().length && !confirm("Sair sem salvar os preços digitados?")) return;
+    pricing = null;
+  }
   if (["new", "history", "losses"].includes(name)) switchRecordMode(name === "losses" ? "loss" : "conference");
   $$(".tab-button").forEach((button) => button.classList.toggle("active", button.dataset.view === name));
   $$(".view").forEach((view) => view.classList.remove("active"));
@@ -562,7 +580,10 @@ function showView(name) {
     if (currentUser) loadConferences().then(() => { if (recordMode === "loss") renderHistory(); });
   } else $(`#${name}View`)?.classList.add("active");
   if (name === "products") loadProductCatalog();
-  if (name === "history") renderHistory();
+  if (name === "history") {
+    renderHistory();
+    if (currentUser && canPrice()) Promise.all([loadConferences(), loadPrices()]).then(() => { if (recordMode === "conference") renderHistory(); });
+  }
   if (name === "orders") renderOrders();
   if (name === "compare") renderCompareOptions();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -876,6 +897,7 @@ function handleConferenceAction(event) {
   if (button.classList.contains("export-excel")) exportExcel(conference);
   if (button.classList.contains("export-pdf")) exportPdf(conference);
   if (button.classList.contains("delete-conference")) deleteConference(conference);
+  if (button.classList.contains("price-conference")) openPrices(conference);
 }
 
 async function fetchFreshConference(id) {
@@ -1332,6 +1354,18 @@ function renderCards(listSelector, emptySelector, records, type) {
       node.querySelector(".delete-conference").hidden = true;
       node.querySelector(".card-invoice").textContent = record.closedAt ? `Período encerrado em ${formatDate(record.closedAt)}` : "Lançamento no acumulado";
     }
+    if (!isOrder && record.kind !== "loss" && canPrice()) {
+      const button = node.querySelector(".price-conference");
+      button.hidden = false;
+      const groups = groupForPricing(record.items);
+      const saved = prices.get(record.id);
+      const done = groups.filter((item) => saved?.has(item.barcode)).length;
+      node.querySelector(".card-summary").textContent += ` · ${done} de ${groups.length} com preço`;
+      if (currentProfile.role === "compras") {
+        node.querySelector(".open-conference").hidden = true;
+        node.querySelector(".delete-conference").hidden = true;
+      }
+    }
     list.append(node);
   });
 }
@@ -1767,4 +1801,151 @@ async function resetLosses() {
     showMessage("#lossAccumulatedStatus", "Acumulado zerado. O histórico foi mantido nos períodos encerrados.");
   } catch (error) { showMessage("#lossAccumulatedStatus", "Não foi possível confirmar. Atualize os dados antes de tentar novamente."); }
   finally { button.disabled = false; }
+}
+
+
+// Preços de venda: depois que a conferência é salva, administrador ou compras informa o preço de cada produto.
+function canPrice() { return ["compras", "admin"].includes(currentProfile?.role); }
+
+async function loadPrices(conferenceId) {
+  if (!canPrice()) return true;
+  const rows = [];
+  for (let offset = 0; ; offset += 1000) {
+    let query = supabaseClient.from("conference_prices").select("conference_id, barcode, price")
+      .order("conference_id").order("barcode").range(offset, offset + 999);
+    if (conferenceId) query = query.eq("conference_id", conferenceId);
+    const { data, error } = await query;
+    if (error) return false;
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  if (conferenceId) prices.delete(conferenceId);
+  else prices = new Map();
+  for (const row of rows) {
+    if (!prices.has(row.conference_id)) prices.set(row.conference_id, new Map());
+    prices.get(row.conference_id).set(row.barcode, Number(row.price));
+  }
+  return true;
+}
+
+// Um preço por produto, mesmo que ele apareça em mais de uma linha da conferência.
+function groupForPricing(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const group = groups.get(item.barcode);
+    if (group) {
+      group.quantity += Number(item.quantity);
+      group.photo = group.photo || item.photo;
+    } else groups.set(item.barcode, { barcode: item.barcode, description: item.description, quantity: Number(item.quantity), photo: item.photo });
+  }
+  return [...groups.values()];
+}
+
+function priceInputText(value) { return value == null ? "" : Number(value).toFixed(2).replace(".", ","); }
+
+async function openPrices(cached) {
+  const fresh = await fetchFreshConference(cached.id);
+  if (fresh.error || !fresh.record) return alert("Não foi possível abrir a conferência. Verifique a internet e tente de novo.");
+  if (!await loadPrices(cached.id)) return alert("Não foi possível carregar os preços. Se for a primeira vez, execute o arquivo supabase-precos.sql no Supabase.");
+  pricing = fresh.record;
+  $("#priceTitle").textContent = pricing.invoice;
+  $("#priceOnlyMissing").checked = false;
+  $("#priceStatus").textContent = "";
+  renderPriceRows();
+  showView("prices");
+}
+
+function renderPriceRows() {
+  const saved = prices.get(pricing.id) || new Map();
+  const container = $("#priceItems");
+  container.innerHTML = "";
+  for (const item of groupForPricing(pricing.items)) {
+    const row = document.createElement("article");
+    row.className = "price-card";
+    row.innerHTML = `<div class="thumb">${validProductPhoto(item.photo) ? `<img loading="lazy" src="${escapeHtml(item.photo)}" alt="">` : "<span>Sem foto</span>"}</div>
+      <div><h3>${escapeHtml(item.description)}</h3><p class="code-line">${codesHtml(item.barcode)}</p><p class="code-line">${item.quantity} un.</p></div>
+      <label>Preço de venda (R$)<input inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0,00"></label>`;
+    const input = row.querySelector("input");
+    input.dataset.barcode = item.barcode;
+    input.value = input.dataset.saved = priceInputText(saved.get(item.barcode));
+    container.append(row);
+  }
+  updatePriceCount();
+  filterPriceRows();
+}
+
+function changedPrices() {
+  if (!pricing) return [];
+  return $$("#priceItems input").filter((input) => input.value.trim() !== input.dataset.saved);
+}
+
+function updatePriceCount() {
+  const inputs = $$("#priceItems input");
+  $("#priceCount").textContent = `${inputs.filter((input) => input.value.trim()).length} de ${inputs.length} com preço`;
+}
+
+// Filtra pelo que já está salvo, para a linha não sumir enquanto a pessoa digita.
+function filterPriceRows() {
+  const onlyMissing = $("#priceOnlyMissing").checked;
+  $$("#priceItems input").forEach((input) => { input.closest(".price-card").hidden = onlyMissing && Boolean(input.dataset.saved); });
+}
+
+function focusNextPrice(event) {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  const inputs = $$("#priceItems input").filter((input) => !input.closest(".price-card").hidden);
+  const next = inputs[inputs.indexOf(event.target) + 1];
+  if (next) next.focus();
+  else event.target.blur();
+}
+
+// Grava só o que mudou, para não apagar preços que outra pessoa colocou em outros itens.
+async function savePrices() {
+  const changed = changedPrices();
+  if (!changed.length) return showMessage("#priceStatus", "Nenhum preço novo para salvar.");
+  const upserts = [];
+  const removals = [];
+  const now = new Date().toISOString();
+  for (const input of changed) {
+    const text = input.value.trim();
+    if (!text) { removals.push(input.dataset.barcode); continue; }
+    const price = parseUnitPrice(text);
+    if (!(price > 0)) return showMessage("#priceStatus", "Preço inválido. Use um valor como 12,50.", input);
+    upserts.push({ conference_id: pricing.id, barcode: input.dataset.barcode, price, updated_at: now });
+  }
+  const id = pricing.id;
+  const button = $("#savePrices");
+  button.disabled = true;
+  showMessage("#priceStatus", "Salvando preços...");
+  try {
+    if (upserts.length) {
+      const { error } = await supabaseClient.from("conference_prices").upsert(upserts, { onConflict: "conference_id,barcode" });
+      if (error) throw error;
+    }
+    if (removals.length) {
+      const { error } = await supabaseClient.from("conference_prices").delete().eq("conference_id", id).in("barcode", removals);
+      if (error) throw error;
+    }
+    const reloaded = await loadPrices(id);
+    if (!reloaded) throw new Error("recarregar");
+    if (pricing?.id !== id) return;
+    renderPriceRows();
+    showMessage("#priceStatus", "Preços salvos.");
+  } catch (_) {
+    showMessage("#priceStatus", "Não foi possível salvar. Os valores continuam na tela; tente de novo.");
+  } finally { button.disabled = false; }
+}
+
+async function exportPricesExcel() {
+  if (!window.ExcelJS) return alert("O recurso de Excel não carregou. Verifique a internet e tente novamente.");
+  if (changedPrices().length) return showMessage("#priceStatus", "Salve os preços antes de baixar o Excel.");
+  const saved = prices.get(pricing.id) || new Map();
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Cadastro", { views: [{ state: "frozen", ySplit: 1 }] });
+  sheet.columns = [{ width: 28 }, { width: 45 }, { width: 14 }, { width: 22 }];
+  styleHeader(sheet.addRow(["Código", "Descrição", "Quantidade", "Preço de venda (R$)"]));
+  for (const item of groupForPricing(pricing.items)) sheet.addRow([codesText(item.barcode), item.description, item.quantity, saved.get(item.barcode) ?? null]);
+  sheet.getColumn(4).numFmt = '"R$" #,##0.00';
+  const buffer = await workbook.xlsx.writeBuffer();
+  downloadBlob(buffer, `${safeName(pricing.invoice)}-precos.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 }

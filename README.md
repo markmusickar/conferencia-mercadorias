@@ -8,6 +8,7 @@ Sistema web para conferir mercadorias recebidas, feito em HTML, CSS e JavaScript
 - Nova conferência com leitura de código de barras pela câmera, foto, quantidade e observação (aceita produto sem código de barras)
 - Histórico de conferências com busca e exportação para Excel e PDF com fotos
 - Pedidos de compra
+- Preço de venda por item de uma conferência salva (administrador e compras), com Excel para cadastro. Execute `supabase-precos.sql` antes
 - Comparação entre pedido e conferência (falta, sobra e quantidade divergente), visível só para o administrador
 - Perdas acumuladas por período, que só o administrador pode zerar
 - Cadastro de produtos (preenchido automaticamente ao salvar as conferências)

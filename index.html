@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261123-codigos-extras">
+    <link rel="stylesheet" href="styles.css?v=20261207-precos">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -177,6 +177,22 @@
             <p>As conferências salvas aparecerão aqui.</p>
           </div>
           <div id="conferenceList" class="conference-list"></div>
+        </section>
+      </section>
+
+      <section id="pricesView" class="view">
+        <section class="panel history-panel">
+          <div class="section-heading history-heading">
+            <div><p class="eyebrow">Preços para cadastro</p><h2 id="priceTitle"></h2><p id="priceCount" class="help-text"></p></div>
+            <button type="button" id="closePrices" class="secondary-action small">Voltar</button>
+          </div>
+          <label class="loss-archive"><input id="priceOnlyMissing" type="checkbox"> Mostrar só os sem preço</label>
+          <div id="priceItems" class="items-list"></div>
+          <div class="button-row"><button type="button" id="exportPricesExcel" class="tool-button">Excel para cadastro</button></div>
+          <div class="save-conference-bar">
+            <button type="button" id="savePrices" class="primary-action save-conference">Salvar preços</button>
+            <p id="priceStatus" class="form-status" role="status"></p>
+          </div>
         </section>
       </section>
 
@@ -373,6 +389,7 @@
         </div>
         <div class="conference-actions">
           <button type="button" class="tool-button open-conference">Abrir</button>
+          <button type="button" class="tool-button price-conference" hidden>Preços</button>
           <button type="button" class="tool-button export-excel">Excel</button>
           <button type="button" class="tool-button export-pdf">PDF com fotos</button>
           <button type="button" class="tool-button danger delete-conference">Excluir</button>
@@ -383,6 +400,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261124-cancelar-edicao"></script>
+    <script src="app.js?v=20261207-precos"></script>
   </body>
 </html>
