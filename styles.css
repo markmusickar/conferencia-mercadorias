@@ -19,3 +19,6 @@ label.no-barcode-option{display:flex;align-items:center;gap:10px;cursor:pointer;
 .link-result:hover{background:#ecfdf5}
 .extra-code{display:inline-block;margin:2px 4px 2px 0;padding:2px 4px 2px 8px;border-radius:999px;background:#eef7f6;font-size:.85rem}
 .unlink-code{border:0;background:transparent;color:#b42318;font-weight:900;cursor:pointer;padding:0 6px}
+
+.price-card{display:grid;grid-template-columns:76px minmax(0,1fr) 180px;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff}.price-card h3{margin-bottom:5px;font-size:1rem;overflow-wrap:anywhere}.price-card label{margin-top:0}
+@media(max-width:600px){.price-card{grid-template-columns:64px minmax(0,1fr)}.price-card label{grid-column:1/-1}}
