@@ -9,6 +9,7 @@ Sistema web para conferir mercadorias recebidas, feito em HTML, CSS e JavaScript
 - Histórico de conferências com busca e exportação para Excel e PDF com fotos
 - Pedidos de compra
 - Preço de venda por item de uma conferência salva (administrador e compras), com Excel para cadastro. Execute `supabase-precos.sql` antes
+- Aviso de quantidade alterada: quando uma conferência salva é aberta e a quantidade de um item muda, o item mostra "ALTERADO: 10 → 12" com quem alterou e quando (também no histórico e na tela de preços). Execute `supabase-historico-alteracoes.sql` antes
 - Comparação entre pedido e conferência (falta, sobra e quantidade divergente), visível só para o administrador
 - Perdas acumuladas por período, que só o administrador pode zerar
 - Cadastro de produtos (preenchido automaticamente ao salvar as conferências)
