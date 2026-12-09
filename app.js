@@ -32,6 +32,7 @@ let messageTimer = null;
 let lastComparison = null;
 let prices = new Map();  // id da conferência -> Map(código -> preço de venda)
 let pricing = null;      // conferência aberta na tela de preços
+let itemChanges = new Map();  // id da conferência -> alterações de quantidade feitas depois de salvar
 const productLookups = new Map();
 // Códigos extras: vários códigos de barras do mesmo produto (comum em importados).
 let codeToProduct = new Map();
@@ -524,6 +525,56 @@ async function loadConferences() {
   const records = data.map(mapConferenceFromDb);
   conferences = records.filter(record => record.kind !== "loss");
   losses = records.filter(record => record.kind === "loss");
+  await loadItemChanges();
+}
+
+// Histórico de alterações de quantidade (supabase-historico-alteracoes.sql).
+// Se o arquivo ainda não foi executado no Supabase, o app segue funcionando, só sem os avisos.
+async function loadItemChanges(conferenceId) {
+  const rows = [];
+  for (let offset = 0; ; offset += 1000) {
+    let query = supabaseClient.from("conference_item_changes")
+      .select("conference_id, barcode, description, old_quantity, new_quantity, changed_by_name, changed_at")
+      .order("changed_at").order("id").range(offset, offset + 999);
+    if (conferenceId) query = query.eq("conference_id", conferenceId);
+    const { data, error } = await query;
+    if (error) return false;
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  if (conferenceId) itemChanges.delete(conferenceId);
+  else itemChanges = new Map();
+  for (const row of rows) {
+    if (!itemChanges.has(row.conference_id)) itemChanges.set(row.conference_id, []);
+    itemChanges.get(row.conference_id).push(row);
+  }
+  return true;
+}
+
+function changesFor(conferenceId, barcode) {
+  return (itemChanges.get(conferenceId) || []).filter((change) => change.barcode === barcode);
+}
+
+function formatQty(value) { return value == null ? "0" : String(Number(value)).replace(".", ","); }
+
+// Ex.: "ALTERADO: 10 → 12 → 11 (ULTIMA: MARCOS, 09/12/26 14:30)"
+function changeText(list) {
+  if (!list.length) return "";
+  const chain = [list[0].old_quantity, ...list.map((change) => change.new_quantity)].map(formatQty).join(" → ");
+  const last = list[list.length - 1];
+  const label = list[0].old_quantity == null ? "INCLUIDO DEPOIS DE SALVAR" : last.new_quantity == null ? "EXCLUIDO" : "ALTERADO";
+  const who = last.changed_by_name ? `${last.changed_by_name.toUpperCase()}, ` : "";
+  return `${label}: ${chain} (ULTIMA: ${who}${formatDate(last.changed_at)})`;
+}
+
+function changedProductsCount(conferenceId) {
+  return new Set((itemChanges.get(conferenceId) || []).map((change) => change.barcode)).size;
+}
+
+function quantitiesByBarcode(items) {
+  const totals = new Map();
+  for (const item of items) totals.set(item.barcode, (totals.get(item.barcode) || 0) + Number(item.quantity || 0));
+  return Object.fromEntries(totals);
 }
 
 async function loadOrders() {
@@ -927,6 +978,8 @@ async function openConference(cached) {
   if (hasOtherDraft && !confirm(recordMode === "loss" ? "Substituir o rascunho atual por esta perda?" : "Substituir o rascunho atual por esta conferência?")) return;
   draft = JSON.parse(JSON.stringify(conference));
   draft.baseUpdatedAt = conference.updatedAt;  // texto exato do banco, para saber se mudou depois
+  draft.savedQuantities = quantitiesByBarcode(conference.items);  // para avisar "alterado agora" antes de salvar
+  await loadItemChanges(conference.id);
   persistDraft();
   syncDraftFields();
   renderDraft();
@@ -1311,6 +1364,7 @@ function renderItemList(selector, items, showPhoto) {
     const observation = node.querySelector(".observation-line");
     observation.hidden = !showPhoto || !item.observation;
     observation.textContent = item.observation ? `Observação: ${item.observation}` : "";
+    if (selector === "#draftItems" && draft.id) addChangeLines(node.querySelector(".item-main"), item.barcode);
     if (showPhoto && item.photo) {
       const image = new Image();
       image.src = item.photo;
@@ -1321,6 +1375,25 @@ function renderItemList(selector, items, showPhoto) {
     }
     container.append(node);
   });
+}
+
+// Avisos no item de uma conferência salva que foi aberta para alterar.
+function addChangeLines(container, barcode) {
+  const saved = changeText(changesFor(draft.id, barcode));
+  if (saved) container.append(changeLine(saved));
+  const before = draft.savedQuantities?.[barcode];
+  const now = quantitiesByBarcode(draft.items.filter((entry) => entry.barcode === barcode))[barcode];
+  if (draft.savedQuantities && before !== now) {
+    const text = before == null ? `INCLUIDO AGORA: ${formatQty(now)} (AINDA NAO SALVO)` : `ALTERADO AGORA: ${formatQty(before)} → ${formatQty(now)} (AINDA NAO SALVO)`;
+    container.append(changeLine(text, true));
+  }
+}
+
+function changeLine(text, pending = false) {
+  const line = document.createElement("p");
+  line.className = pending ? "change-line pending" : "change-line";
+  line.textContent = `⚠ ${text}`;
+  return line;
 }
 
 function renderHistory() {
@@ -1353,6 +1426,8 @@ function renderCards(listSelector, emptySelector, records, type) {
     node.querySelector(".card-invoice").textContent = isOrder ? record.number : record.invoice;
     node.querySelector(".card-inspector").textContent = isOrder ? `Compras: ${record.buyer}` : `Conferente: ${record.inspector}`;
     node.querySelector(".card-summary").textContent = `${record.items.length} itens · ${sumUnits(record.items)} unidades`;
+    const changed = !isOrder && record.kind !== "loss" ? changedProductsCount(record.id) : 0;
+    if (changed) node.querySelector(".card-summary").after(changeLine(`${changed} ${changed === 1 ? "ITEM ALTERADO" : "ITENS ALTERADOS"} DEPOIS DE SALVAR`));
     node.querySelector(".export-pdf").textContent = isOrder ? "PDF" : "PDF com fotos";
     if (record.kind === "loss") {
       node.querySelector(".open-conference").hidden = true;
@@ -1870,6 +1945,7 @@ async function openPrices(cached) {
   const fresh = await fetchFreshConference(cached.id);
   if (fresh.error || !fresh.record) return alert("Não foi possível abrir a conferência. Verifique a internet e tente de novo.");
   if (!await loadPrices(cached.id)) return alert("Não foi possível carregar os preços. Se for a primeira vez, execute o arquivo supabase-precos.sql no Supabase.");
+  await loadItemChanges(cached.id);
   pricing = fresh.record;
   $("#priceTitle").textContent = pricing.invoice;
   $("#priceOnlyMissing").checked = false;
@@ -1886,8 +1962,10 @@ function renderPriceRows() {
     const row = document.createElement("article");
     row.className = "price-card";
     row.innerHTML = `<div class="thumb">${validProductPhoto(item.photo) ? `<img loading="lazy" src="${escapeHtml(item.photo)}" alt="">` : "<span>Sem foto</span>"}</div>
-      <div><h3>${escapeHtml(item.description)}</h3><p class="code-line">${codesHtml(item.barcode)}</p><p class="code-line">${item.quantity} un.</p></div>
+      <div class="price-main"><h3>${escapeHtml(item.description)}</h3><p class="code-line">${codesHtml(item.barcode)}</p><p class="code-line">${item.quantity} un.</p></div>
       <label>Preço de venda (R$)<input inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0,00"></label>`;
+    const changed = changeText(changesFor(pricing.id, item.barcode));
+    if (changed) row.querySelector(".price-main").append(changeLine(changed));
     const input = row.querySelector("input");
     input.dataset.barcode = item.barcode;
     input.value = input.dataset.saved = priceInputText(saved.get(item.barcode));
