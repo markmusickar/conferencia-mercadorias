@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261209-historico">
+    <link rel="stylesheet" href="styles.css?v=20261211-quantidade-aviso">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -117,7 +117,7 @@
             <p id="lossBarcodeTotal" class="help-text" role="status" hidden></p>
             <label>Descrição<input id="description" placeholder="Ex.: Caixa de parafusos 10 mm" required></label>
             <div class="field-grid">
-              <label>Quantidade<input id="quantity" type="number" inputmode="numeric" pattern="[0-9]*" min="1" step="1" placeholder="Digite a quantidade" required></label>
+              <label>Quantidade<input id="quantity" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off" placeholder="Digite a quantidade" required><span class="help-text">Atenção: só número inteiro, sem ponto nem vírgula. Confira a quantidade antes de adicionar.</span></label>
               <label>Foto da mercadoria<input id="photo" type="file" accept="image/*" capture="environment"></label>
             </div>
             <label>Observação (opcional)<textarea id="itemObservation" rows="3" placeholder="Ex.: embalagem avariada, validade ou detalhe da mercadoria"></textarea></label>
@@ -228,7 +228,7 @@
             <label>Código de barras<input id="orderBarcode" inputmode="numeric" placeholder="7890000000000" required></label>
             <label class="no-barcode-option"><input id="orderNoBarcode" type="checkbox"> Produto sem código de barras</label>
             <label>Descrição<input id="orderDescription" placeholder="Ex.: Caixa de parafusos 10 mm" required></label>
-            <label>Quantidade pedida<input id="orderQuantity" type="number" inputmode="numeric" pattern="[0-9]*" min="1" step="1" placeholder="Digite a quantidade" required></label>
+            <label>Quantidade pedida<input id="orderQuantity" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off" placeholder="Digite a quantidade" required><span class="help-text">Atenção: só número inteiro, sem ponto nem vírgula.</span></label>
             <label>Valor unitário (R$)<input id="orderUnitPrice" inputmode="decimal" placeholder="Ex.: 12,50" required></label>
             <div class="action-row">
               <button type="submit" class="primary-action">Adicionar item</button>
@@ -400,6 +400,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261209-historico-alteracoes"></script>
+    <script src="app.js?v=20261211-quantidade-aviso"></script>
   </body>
 </html>
