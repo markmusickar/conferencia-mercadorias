@@ -377,6 +377,8 @@ function bindEvents() {
   $("#inspectorName").addEventListener("input", saveDraftHeader);
   $("#photo").addEventListener("change", loadItemPhoto);
   $("#itemForm").addEventListener("submit", addOrUpdateItem);
+  guardQuantityInput("#quantity", "#formStatus");
+  guardQuantityInput("#orderQuantity", "#orderStatus");
   $("#draftItems").addEventListener("click", handleDraftItemAction);
   $("#conferenceList").addEventListener("click", handleConferenceAction);
   $("#conferenceSearch").addEventListener("input", renderHistory);
@@ -779,6 +781,20 @@ function repeatedBarcodes(items) {
   return [...groups.values()].filter((group) => group.lines > 1);
 }
 
+// A quantidade é sempre um número inteiro: ponto e vírgula não são aceitos (evita "1.000" virar 1 ou "2,5" virar 2,5).
+function guardQuantityInput(inputSelector, statusSelector) {
+  const input = $(inputSelector);
+  if (!input) return;
+  const warn = () => showMessage(statusSelector, "Digite só números inteiros, sem ponto nem vírgula.");
+  input.addEventListener("beforeinput", (event) => {
+    if (typeof event.data === "string" && /\D/.test(event.data)) { event.preventDefault(); warn(); }
+  });
+  input.addEventListener("input", () => {
+    const clean = input.value.replace(/\D/g, "");
+    if (clean !== input.value) { input.value = clean; warn(); }
+  });
+}
+
 function collectItem(raw, statusSelector, requirePhoto) {
   let barcode = canonicalCode(raw.barcode);
   const description = normalizeDescription(raw.description).replace(/\s+/g, " ").trim();
@@ -788,6 +804,7 @@ function collectItem(raw, statusSelector, requirePhoto) {
   if (!barcode && !raw.noBarcode) return showMessage(statusSelector, "Informe ou leia o código de barras.");
   if (!description) return showMessage(statusSelector, "Informe a descrição da mercadoria.");
   if (!Number.isFinite(quantity) || quantity < 1) return showMessage(statusSelector, "Informe uma quantidade válida.");
+  if (!Number.isInteger(quantity)) return showMessage(statusSelector, "A quantidade deve ser um número inteiro, sem ponto nem vírgula.");
   if (requirePhoto && !photo) return showMessage(statusSelector, "Tire uma foto da mercadoria.");
   return { barcode, description, quantity, photo, observation: String(raw.observation || "").trim() };
 }
