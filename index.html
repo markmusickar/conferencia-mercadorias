@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261218-produtos-erp2">
+    <link rel="stylesheet" href="styles.css?v=20261218-busca-preco">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -53,6 +53,7 @@
         <button type="button" class="tab-button active" data-view="new">Nova conferência</button>
         <button type="button" class="tab-button" data-view="history">Conferências</button>
         <button type="button" class="tab-button" data-view="losses">Perdas</button>
+        <button type="button" class="tab-button" data-view="lookup">Consultar preço</button>
         <button type="button" class="tab-button" data-view="orders">Pedidos de compra</button>
         <button type="button" class="tab-button" data-view="compare">Comparar</button>
         <button type="button" class="tab-button" data-view="products" hidden>Produtos cadastrados</button>
@@ -323,6 +324,27 @@
         </section>
       </section>
 
+      <section id="lookupView" class="view">
+        <section class="panel history-panel">
+          <div class="section-heading history-heading">
+            <div><p class="eyebrow">Consulta rápida</p><h2>Consultar preço</h2></div>
+          </div>
+          <p class="help-text">Leia o código de barras (leitor ou câmera) ou digite o nome, a referência ou o código do produto. O preço mostrado é o do ERP, na última importação.</p>
+          <div class="search-row">
+            <label for="lookupSearch">Produto</label>
+            <input id="lookupSearch" type="search" inputmode="search" autocomplete="off" placeholder="Código, nome ou referência">
+          </div>
+          <div class="button-row">
+            <button type="button" id="lookupPhoto" class="tool-button">Ler código com a câmera</button>
+            <button type="button" id="lookupClear" class="tool-button muted">Limpar</button>
+            <input id="lookupPhotoInput" class="sr-only-file" type="file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
+          </div>
+          <div id="lookupReader" class="reader-mount" aria-hidden="true"></div>
+          <p id="lookupStatus" class="form-status" role="status"></p>
+          <div id="lookupResults" class="lookup-results"></div>
+        </section>
+      </section>
+
       <section id="usersView" class="view">
         <section class="panel history-panel">
           <div class="section-heading history-heading">
@@ -400,6 +422,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261218-produtos-erp2"></script>
+    <script src="app.js?v=20261218-busca-preco"></script>
   </body>
 </html>
