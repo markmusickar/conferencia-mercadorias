@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261219-referencia">
+    <link rel="stylesheet" href="styles.css?v=20261219-atualizar-erp">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -303,6 +303,16 @@
             <button type="button" id="refreshProductCatalog" class="secondary-action small">Atualizar</button>
           </div>
           <p class="help-text">Produtos guardados ao salvar as conferências. As descrições são preenchidas ao ler o código de barras.</p>
+          <details id="erpUpdateBox" class="link-code">
+            <summary>Atualizar produtos do ERP</summary>
+            <p class="help-text">Exporte do ERP o mesmo arquivo CSV de produtos de antes, escolha ele aqui, confira o resumo e toque em Atualizar. Descrição, preço e referência do ERP são atualizados; vínculos de códigos feitos aqui nunca são desfeitos.</p>
+            <input id="erpFile" type="file" accept=".csv,text/csv,.txt">
+            <p id="erpSummary" class="help-text" role="status"></p>
+            <div class="button-row">
+              <button type="button" id="erpApply" class="primary-action small" disabled>Atualizar produtos</button>
+            </div>
+            <p id="erpStatus" class="form-status" role="status"></p>
+          </details>
           <div class="search-row">
             <label for="productCatalogSearch">Pesquisar produto</label>
             <input id="productCatalogSearch" type="search" placeholder="Código de barras, descrição ou referência">
@@ -431,6 +441,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261219-referencia"></script>
+    <script src="app.js?v=20261219-atualizar-erp"></script>
   </body>
 </html>
