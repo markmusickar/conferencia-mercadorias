@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261218-catalogo-rapido">
+    <link rel="stylesheet" href="styles.css?v=20261218-leitor-consulta">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -335,11 +335,12 @@
             <input id="lookupSearch" type="search" inputmode="search" autocomplete="off" placeholder="Código, nome ou referência">
           </div>
           <div class="button-row">
-            <button type="button" id="lookupPhoto" class="tool-button">Ler código com a câmera</button>
+            <button type="button" id="lookupCamera" class="tool-button">Ler código com a câmera</button>
+            <button type="button" id="lookupPhoto" class="tool-button muted">Tirar foto do código</button>
             <button type="button" id="lookupClear" class="tool-button muted">Limpar</button>
             <input id="lookupPhotoInput" class="sr-only-file" type="file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
           </div>
-          <div id="lookupReader" class="reader-mount" aria-hidden="true"></div>
+          <div id="lookupScannerBox" class="scanner-area" hidden><div id="lookupReader" class="reader-mount"></div></div>
           <p id="lookupStatus" class="form-status" role="status"></p>
           <div id="lookupResults" class="lookup-results"></div>
         </section>
@@ -422,6 +423,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261218-catalogo-rapido"></script>
+    <script src="app.js?v=20261218-leitor-consulta"></script>
   </body>
 </html>
