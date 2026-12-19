@@ -50,3 +50,7 @@ Sistema web para conferir mercadorias recebidas, feito em HTML, CSS e JavaScript
 ## Produto com mais de um código de barras
 
 Para produtos (ex.: importados) que chegam com códigos diferentes, execute uma vez `supabase-codigos-extras.sql` no SQL Editor do Supabase (depois de `supabase-produtos.sql`). Na tela de conferência, abra "Esse produto já existe com outro código?", procure o produto e toque nele. A partir daí, ler qualquer código conta no mesmo item, e os PDFs/planilhas mostram todos os códigos na mesma linha. O administrador pode desvincular um código na lista de produtos cadastrados.
+
+## Atualizar produtos do ERP pela tela
+
+Em **Produtos cadastrados** (admin) há o bloco **Atualizar produtos do ERP**: escolha o CSV exportado do ERP (as mesmas colunas da primeira importação), confira o resumo e toque em **Atualizar produtos**. Não precisa colar SQL. Antes, execute **uma vez** `importar-erp/atualizar-pela-tela.sql` no SQL Editor do Supabase. As regras são as de `importar-erp/4-aplicar.sql`; vínculos de códigos feitos no sistema nunca são desfeitos.

@@ -284,6 +284,100 @@ async function enrichCatalogRows(rows, request) {
   renderProductCatalog(false);
 }
 
+// ---- Atualizar produtos do ERP (admin): lê o CSV do ERP aqui mesmo e envia ao banco, sem colar SQL.
+let erpRows = null;
+function parseErpCsv(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const utf8 = bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF;
+  let text = new TextDecoder(utf8 ? "utf-8" : "windows-1252").decode(bytes);
+  text = text.replace(/^\uFEFF/, "");
+  const lines = text.split(/\r?\n/);
+  const header = (lines.shift() || "").split(";").map((name) => name.trim().toUpperCase());
+  const col = Object.fromEntries(["ID", "CODIGO_BARRAS", "DESCRICAO", "PRECO_VENDA", "REFERENCIA", "STATUS"].map((name) => [name, header.indexOf(name)]));
+  const missing = Object.keys(col).filter((name) => col[name] < 0);
+  if (missing.length) throw new Error("Colunas que faltam no arquivo: " + missing.join(", "));
+  const tail = header.length - col.DESCRICAO - 1;
+  const clean = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  const products = new Map();
+  let invalid = 0;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let parts = line.split(";");
+    if (parts.length > header.length) parts = [...parts.slice(0, col.DESCRICAO), parts.slice(col.DESCRICAO, parts.length - tail).join(";"), ...parts.slice(parts.length - tail)];
+    if (parts.length !== header.length || !clean(parts[col.ID]) || !clean(parts[col.DESCRICAO])) { invalid += 1; continue; }
+    const id = clean(parts[col.ID]);
+    const product = products.get(id) || { description: clean(parts[col.DESCRICAO]), price: clean(parts[col.PRECO_VENDA]).replace(",", "."), reference: clean(parts[col.REFERENCIA]), status: clean(parts[col.STATUS]), codes: [] };
+    products.set(id, product);
+    const code = clean(parts[col.CODIGO_BARRAS]);
+    if (code && !product.codes.includes(code)) product.codes.push(code);
+  }
+  const owners = new Map();
+  for (const [id, product] of products) for (const code of product.codes) owners.set(code, (owners.get(code) || new Set()).add(id));
+  const repeated = new Set([...owners].filter(([, ids]) => ids.size > 1).map(([code]) => code));
+  const rows = [];
+  let withoutCode = 0;
+  for (const [id, product] of products) {
+    if (!product.codes.length || product.codes.every((code) => repeated.has(code))) { product.codes.push("SEM-CODIGO:ERP-" + id); withoutCode += 1; }
+    const price = Number(product.price);
+    product.codes.forEach((code, index) => rows.push({
+      erp_id: id, seq: index + 1, code, description: product.description,
+      price: product.price && Number.isFinite(price) ? price.toFixed(2) : null,
+      reference: product.reference || null, status: product.status
+    }));
+  }
+  return { rows, products: products.size, withoutCode, repeated: repeated.size, invalid };
+}
+
+async function chooseErpFile() {
+  const file = $("#erpFile").files?.[0];
+  erpRows = null;
+  $("#erpApply").disabled = true;
+  $("#erpStatus").textContent = "";
+  if (!file) { $("#erpSummary").textContent = ""; return; }
+  try {
+    const result = parseErpCsv(await file.arrayBuffer());
+    if (!result.products) throw new Error("O arquivo não tem produtos.");
+    erpRows = result.rows;
+    $("#erpSummary").textContent = `${result.products} produtos no arquivo. ${result.withoutCode} sem código de barras utilizável (entram como "Sem código de barras"). ` +
+      `${result.repeated} códigos repetidos em mais de um produto ficam de fora.` + (result.invalid ? ` ${result.invalid} linhas inválidas ignoradas.` : "");
+    $("#erpApply").disabled = false;
+  } catch (error) {
+    $("#erpSummary").textContent = "Não consegui ler o arquivo: " + (error.message || "formato inesperado") + ".";
+  }
+}
+
+async function applyErpUpdate() {
+  if (!erpRows || currentProfile?.role !== "admin") return;
+  if (!confirm("Atualizar os produtos do sistema com os dados do ERP?\nDescrição, preço e referência serão substituídos pelos do ERP.")) return;
+  const status = $("#erpStatus");
+  $("#erpApply").disabled = true;
+  $("#erpFile").disabled = true;
+  try {
+    const size = 1500;
+    for (let start = 0; start < erpRows.length; start += size) {
+      status.textContent = `Enviando... ${Math.min(start + size, erpRows.length)} de ${erpRows.length}`;
+      const { error } = await supabaseClient.rpc("erp_import_chunk", { p_rows: erpRows.slice(start, start + size), p_reset: start === 0 });
+      if (error) throw error;
+    }
+    status.textContent = "Atualizando os produtos...";
+    const { data, error } = await supabaseClient.rpc("erp_import_apply");
+    if (error) throw error;
+    status.textContent = `Pronto: ${data.produtos} produtos atualizados, ${data.extras} códigos extras, ${data.total} produtos no sistema.` +
+      (data.pulados || data.extras_pulados ? ` ${Number(data.pulados) + Number(data.extras_pulados)} ficaram de fora por já terem vínculo feito aqui.` : "");
+    erpRows = null;
+    $("#erpFile").value = "";
+    await loadProductCodes();
+    loadProductCatalog();
+  } catch (error) {
+    status.textContent = /erp_import_|schema cache|does not exist/i.test(error?.message || "")
+      ? "Falta executar o SQL \"atualizar-pela-tela.sql\" no Supabase (uma vez)."
+      : "Não foi possível atualizar: " + (error?.message || "tente de novo") + ". Nada foi alterado nos produtos.";
+    $("#erpApply").disabled = !erpRows;
+  } finally {
+    $("#erpFile").disabled = false;
+  }
+}
+
 let linkTimer = null;
 function searchLinkTarget() {
   clearTimeout(linkTimer);
@@ -473,6 +567,8 @@ function bindEvents() {
   $("#productCatalogRows").addEventListener("click", unlinkFromCatalog);
   $("#linkSearch").addEventListener("input", searchLinkTarget);
   $("#refreshProductCatalog").addEventListener("click", loadProductCatalog);
+  $("#erpFile").addEventListener("change", chooseErpFile);
+  $("#erpApply").addEventListener("click", applyErpUpdate);
   $("#productCatalogPrevious").addEventListener("click", () => { catalogPage = Math.max(0, catalogPage - 1); renderProductCatalog(); });
   $("#productCatalogNext").addEventListener("click", () => { catalogPage += 1; renderProductCatalog(); });
   $("#noBarcode").addEventListener("change", () => syncNoBarcode(false, true));
