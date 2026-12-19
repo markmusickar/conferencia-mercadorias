@@ -358,7 +358,82 @@ function renderProductCatalog() {
 bindEvents();
 boot();
 
+// ---- Consultar preço (preço do ERP, última importação)
+let lookupTimer = null;
+let lookupRequest = 0;
+async function runLookup() {
+  const request = ++lookupRequest;
+  const results = $("#lookupResults");
+  const status = $("#lookupStatus");
+  const raw = $("#lookupSearch").value.trim();
+  if (raw.length < 2) { results.innerHTML = ""; status.textContent = ""; return; }
+  status.textContent = "Procurando...";
+  const words = raw.replace(/[,()%*\\]/g, " ").split(/\s+/).filter(Boolean).slice(0, 4);
+  // Um código extra leva ao produto principal.
+  const main = canonicalCode(raw);
+  let found = [];
+  let truncated = false;
+  let failed = false;
+  try {
+    if (main !== raw) {
+      const { data, error } = await supabaseClient.from("products")
+        .select("barcode, description, erp_price, erp_reference, updated_at").eq("barcode", main).limit(1);
+      if (error) throw error;
+      found = data || [];
+    }
+    if (!found.length) {
+      // O banco filtra pela palavra mais longa; as outras palavras são filtradas aqui.
+      const anchor = [...words].sort((x, y) => y.length - x.length)[0];
+      const { data, error } = await supabaseClient.from("products").select("barcode, description, erp_price, erp_reference, updated_at")
+        .or(`barcode.ilike.%${anchor}%,description.ilike.%${anchor}%,erp_reference.ilike.%${anchor}%`).order("description").limit(300);
+      if (error) throw error;
+      const lowered = words.map((word) => word.toLocaleLowerCase("pt-BR"));
+      found = (data || []).filter((product) => {
+        const text = `${product.barcode} ${product.description} ${product.erp_reference || ""}`.toLocaleLowerCase("pt-BR");
+        return lowered.every((word) => text.includes(word));
+      });
+      truncated = (data || []).length >= 300;
+    }
+  } catch (error) {
+    failed = true;
+    if (request === lookupRequest) status.textContent = /erp_price|erp_reference/.test(error?.message || "")
+      ? "Os preços do ERP ainda não foram importados."
+      : "Não foi possível consultar agora. Tente de novo.";
+  }
+  if (request !== lookupRequest || failed) { if (failed && request === lookupRequest) results.innerHTML = ""; return; }
+  if (!found.length) { results.innerHTML = ""; status.textContent = "Nenhum produto encontrado."; return; }
+  status.textContent = found.length > 20 || truncated ? "Mostrando os primeiros resultados. Digite mais para filtrar." : "";
+  results.innerHTML = found.slice(0, 20).map((product) => {
+    const price = product.erp_price == null ? "Sem preço no ERP" : formatUnitPrice(product.erp_price);
+    const extras = (codesByProduct.get(product.barcode) || []).length ? " | " + escapeHtml((codesByProduct.get(product.barcode) || []).join(" / ")) : "";
+    return `<article class="lookup-card"><div class="lookup-main"><h3>${escapeHtml(product.description)}</h3>` +
+      `<p class="code-line">Código: ${escapeHtml(displayBarcode(product.barcode))}${extras}</p>` +
+      (product.erp_reference ? `<p class="code-line">Referência: ${escapeHtml(product.erp_reference)}</p>` : "") +
+      `</div><strong class="lookup-price${product.erp_price == null ? " none" : ""}">${escapeHtml(price)}</strong></article>`;
+  }).join("");
+}
+
+async function lookupFromPhoto() {
+  const file = $("#lookupPhotoInput").files?.[0];
+  if (!file || !window.Html5Qrcode) return;
+  const reader = new Html5Qrcode("lookupReader");
+  try {
+    $("#lookupStatus").textContent = "Lendo código...";
+    $("#lookupSearch").value = String(await reader.scanFile(file, false)).trim();
+    runLookup();
+  } catch (error) {
+    $("#lookupStatus").textContent = "Não consegui ler. Tente outra foto ou digite o código.";
+  } finally {
+    try { await reader.clear(); } catch (error) { /* nada para limpar */ }
+  }
+}
+
 function bindEvents() {
+  $("#lookupSearch").addEventListener("input", () => { clearTimeout(lookupTimer); lookupTimer = setTimeout(runLookup, 300); });
+  $("#lookupSearch").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); clearTimeout(lookupTimer); runLookup(); } });
+  $("#lookupClear").addEventListener("click", () => { $("#lookupSearch").value = ""; $("#lookupResults").innerHTML = ""; $("#lookupStatus").textContent = ""; $("#lookupSearch").focus(); });
+  $("#lookupPhoto").addEventListener("click", () => { $("#lookupPhotoInput").value = ""; $("#lookupPhotoInput").click(); });
+  $("#lookupPhotoInput").addEventListener("change", lookupFromPhoto);
   $("#productCatalogRows").addEventListener("error", event => {
     if (event.target.tagName !== "IMG") return;
     const fallback = document.createElement("span");
@@ -615,9 +690,9 @@ function syncSession() {
   $("#roleBadge").textContent = labels[role] || role;
 
   const allowed = {
-    conferente: ["new", "history", "losses"],
-    compras: ["orders", "history"],
-    admin: ["new", "history", "losses", "orders", "compare", "products", "users"]
+    conferente: ["new", "history", "losses", "lookup"],
+    compras: ["orders", "history", "lookup"],
+    admin: ["new", "history", "losses", "lookup", "orders", "compare", "products", "users"]
   }[role] || ["new", "history"];
 
   $$(".tab-button").forEach((button) => { button.hidden = !allowed.includes(button.dataset.view); });
@@ -654,6 +729,7 @@ function showView(name) {
   }
   if (name === "orders") renderOrders();
   if (name === "compare") renderCompareOptions();
+  if (name === "lookup") setTimeout(() => $("#lookupSearch")?.focus(), 50);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
