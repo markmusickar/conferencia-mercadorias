@@ -196,50 +196,83 @@ async function loadProductCatalog() {
   if (currentProfile?.role !== "admin") return;
   const request = ++catalogRequest;
   const userId = currentUser?.id;
+  const stale = () => request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin";
   catalogProducts = [];
   catalogPage = 0;
   renderProductCatalog();
   $("#productCatalogStatus").textContent = "Carregando produtos...";
   try {
-    const loaded = [];
-    for (let offset = 0; ; offset += 500) {
-      let { data, error } = await supabaseClient.from("products")
-        .select("barcode, description, updated_at, erp_price, erp_reference").order("barcode").range(offset, offset + 499);
-      // Se as colunas do ERP ainda não existem no banco, mostra o cadastro sem elas.
-      if (error && /erp_price|erp_reference/.test(error.message || "")) {
-        ({ data, error } = await supabaseClient.from("products")
-          .select("barcode, description, updated_at").order("barcode").range(offset, offset + 499));
-      }
-      if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
-      if (error) throw error;
-      loaded.push(...(data || []));
-      if (!data || data.length < 500) break;
+    // Primeira página já traz o total; as outras páginas vêm juntas, em lotes (antes eram uma por vez).
+    const columns = "barcode, description, updated_at, erp_price, erp_reference";
+    const fetchPage = (cols, offset, withCount) => supabaseClient.from("products")
+      .select(cols, withCount ? { count: "exact" } : undefined).order("barcode").range(offset, offset + 499);
+    let usedColumns = columns;
+    let first = await fetchPage(usedColumns, 0, true);
+    // Se as colunas do ERP ainda não existem no banco, mostra o cadastro sem elas.
+    if (first.error && /erp_price|erp_reference/.test(first.error.message || "")) {
+      usedColumns = "barcode, description, updated_at";
+      first = await fetchPage(usedColumns, 0, true);
     }
-    const photos = new Map();
-    let photoWarning = false;
-    try {
-      for (let offset = 0; ; offset += 500) {
-        const { data, error } = await supabaseClient.from("conference_items")
-          .select("barcode, photo_url, created_at, id").neq("photo_url", "")
-          .order("created_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + 499);
-        if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
-        if (error) throw error;
-        for (const item of data || []) {
-          const code = item.barcode.trim();
-          if (!photos.has(code) && validProductPhoto(item.photo_url)) photos.set(code, item.photo_url);
-        }
-        if (!data || data.length < 500) break;
+    if (stale()) return;
+    if (first.error) throw first.error;
+    const loaded = [...(first.data || [])];
+    const total = first.count ?? loaded.length;
+    const offsets = [];
+    for (let offset = 500; offset < total; offset += 500) offsets.push(offset);
+    for (let i = 0; i < offsets.length; i += 6) {
+      const batch = await Promise.all(offsets.slice(i, i + 6).map((offset) => fetchPage(usedColumns, offset, false)));
+      if (stale()) return;
+      for (const part of batch) {
+        if (part.error) throw part.error;
+        loaded.push(...(part.data || []));
       }
-    } catch (_) { photoWarning = true; }
-    const latestPrices = await loadLatestPrices();
-    if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
-    catalogProducts = loaded.map(product => ({ ...product, photo_url: photos.get(product.barcode) || "", price: latestPrices?.get(product.barcode) }));
-    $("#productCatalogStatus").textContent = photoWarning || !latestPrices ? "Os produtos foram carregados, mas algumas fotos ou preços podem estar indisponíveis. Toque em Atualizar para tentar novamente." : "";
+    }
+    catalogProducts = loaded.map(product => ({ ...product, photo_url: "", price: undefined, enriched: false }));
+    $("#productCatalogStatus").textContent = "";
     renderProductCatalog();
   } catch (_) {
-    if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
+    if (stale()) return;
     $("#productCatalogStatus").textContent = "Não foi possível carregar os produtos. Toque em Atualizar para tentar novamente.";
   }
+}
+
+// Fotos e preços só dos produtos que aparecem na página (antes vinha tudo de uma vez, o que demorava).
+async function enrichCatalogRows(rows, request) {
+  const todo = rows.filter((product) => !product.enriched && !product.enriching);
+  if (!todo.length) return;
+  todo.forEach((product) => { product.enriching = true; });
+  const mains = todo.map((product) => product.barcode);
+  const codes = [...new Set(todo.flatMap((product) => allCodes(product.barcode)))];
+  let warning = false;
+  const photos = new Map();
+  const latest = new Map();
+  try {
+    const { data, error } = await supabaseClient.from("conference_items").select("barcode, photo_url, created_at, id")
+      .in("barcode", mains).neq("photo_url", "").order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1000);
+    if (error) throw error;
+    for (const item of data || []) {
+      const code = item.barcode.trim();
+      if (!photos.has(code) && validProductPhoto(item.photo_url)) photos.set(code, item.photo_url);
+    }
+  } catch (_) { warning = true; }
+  try {
+    const { data, error } = await supabaseClient.from("conference_prices").select("barcode, price, updated_at")
+      .in("barcode", codes).order("updated_at", { ascending: false }).limit(1000);
+    if (error) throw error;
+    for (const row of data || []) {
+      const code = canonicalCode(row.barcode);
+      if (!latest.has(code)) latest.set(code, Number(row.price));
+    }
+  } catch (_) { warning = true; }
+  if (request !== catalogRequest || currentProfile?.role !== "admin") return;
+  for (const product of todo) {
+    product.photo_url = photos.get(product.barcode) || "";
+    product.price = warning ? undefined : latest.get(product.barcode);
+    product.enriching = false;
+    product.enriched = !warning;
+  }
+  $("#productCatalogStatus").textContent = warning ? "Algumas fotos ou preços podem estar indisponíveis. Toque em Atualizar para tentar novamente." : "";
+  renderProductCatalog(false);
 }
 
 let linkTimer = null;
@@ -328,7 +361,7 @@ function validProductPhoto(url) {
   return typeof url === "string" && /^(https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(url);
 }
 
-function renderProductCatalog() {
+function renderProductCatalog(enrich = true) {
   if (currentProfile?.role !== "admin") return;
   const query = $("#productCatalogSearch").value.trim().toLocaleLowerCase("pt-BR");
   const filtered = catalogProducts.filter(product =>
@@ -353,6 +386,7 @@ function renderProductCatalog() {
   $("#productCatalogPrevious").disabled = catalogPage === 0;
   $("#productCatalogNext").disabled = catalogPage >= pages - 1;
   $("#productCatalogPage").textContent = "Página " + (catalogPage + 1) + " de " + pages;
+  if (enrich) enrichCatalogRows(filtered.slice(catalogPage * catalogPageSize, (catalogPage + 1) * catalogPageSize), catalogRequest);
 }
 
 bindEvents();
