@@ -163,7 +163,9 @@ async function fillProductDescription(inputSelector, descriptionSelector, status
   const lookupUserId = currentUser.id;
   let product;
   try {
-    const { data, error } = await supabaseClient.from("products").select("description").eq("barcode", code).maybeSingle();
+    let { data, error } = await supabaseClient.from("products").select("description, erp_reference").eq("barcode", code).maybeSingle();
+    // Se a coluna da referência ainda não existe no banco, continua só com a descrição.
+    if (error && /erp_reference/.test(error.message || "")) ({ data, error } = await supabaseClient.from("products").select("description").eq("barcode", code).maybeSingle());
     if (!error) product = data;
   } catch (_) { /* Histórico disponível continua sendo uma alternativa. */ }
   if (currentUser?.id !== lookupUserId || productLookups.get(inputSelector) !== request || $(inputSelector).value.trim() !== code || descriptionInput.value !== originalDescription) return false;
@@ -175,6 +177,13 @@ async function fillProductDescription(inputSelector, descriptionSelector, status
     if (descriptions.size > 1) {
       showMessage(statusSelector, "Este código tem descrições diferentes no histórico. Confirme a descrição.");
       return false;
+    }
+  }
+  if (product?.erp_reference && inputSelector === "#barcode") {
+    const referenceInput = $("#reference");
+    if (!referenceInput.value.trim() || referenceInput.value === referenceInput.dataset.autoReference) {
+      referenceInput.value = product.erp_reference;
+      referenceInput.dataset.autoReference = product.erp_reference;
     }
   }
   if (product && !originalDescription.trim()) {
@@ -826,6 +835,7 @@ function addOrUpdateItem(event) {
     barcode: $("#barcode").value,
     noBarcode: $("#noBarcode").checked,
     description: $("#description").value,
+    reference: $("#reference").value,
     quantity: $("#quantity").value,
     observation: $("#itemObservation").value,
     photo: currentPhoto
@@ -846,7 +856,7 @@ function addOrUpdateItem(event) {
     const nowMerge = new Date().toISOString();
     draft.items = draft.items.map((entry) => entry.id === duplicate.id ? {
       ...entry, quantity: total,
-      observation: [entry.observation, item.observation].filter(Boolean).join("; "), updatedAt: nowMerge
+      observation: mergeObservations(entry.observation, item.observation), updatedAt: nowMerge
     } : entry);
     persistDraft();
     showMessage("#formStatus", `Quantidade somada ao item existente: ${total} un.`);
@@ -861,7 +871,7 @@ function addOrUpdateItem(event) {
   } else if (recordMode === "loss" && draft.items.some(entry => entry.barcode === item.barcode)) {
     draft.items = draft.items.map(entry => entry.barcode === item.barcode ? {
       ...entry, ...item, quantity: Number(entry.quantity) + item.quantity,
-      observation: [entry.observation, item.observation].filter(Boolean).join("; "), updatedAt: now
+      observation: mergeObservations(entry.observation, item.observation), updatedAt: now
     } : entry);
   } else {
     draft.items.unshift({ id: makeId(), ...item, createdAt: now, updatedAt: now });
@@ -905,6 +915,28 @@ function guardQuantityInput(inputSelector, statusSelector) {
   });
 }
 
+// A referência do produto vai junto da observação ("Ref.: X; ..."), para aparecer nos cartões, PDF e Excel sem mexer no banco.
+const REFERENCE_PREFIX = "Ref.: ";
+function joinReference(reference, observation) {
+  const ref = String(reference || "").replace(/[;\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  return [ref ? REFERENCE_PREFIX + ref : "", String(observation || "").trim()].filter(Boolean).join("; ");
+}
+function splitReference(observation) {
+  const text = String(observation || "");
+  if (!text.startsWith(REFERENCE_PREFIX)) return { reference: "", observation: text };
+  const end = text.indexOf("; ");
+  return end < 0
+    ? { reference: text.slice(REFERENCE_PREFIX.length), observation: "" }
+    : { reference: text.slice(REFERENCE_PREFIX.length, end), observation: text.slice(end + 2) };
+}
+function mergeObservations(first, second) {
+  const parts = [];
+  for (const part of [first, second].flatMap((text) => String(text || "").split("; ")).map((text) => text.trim()).filter(Boolean)) {
+    if (!parts.includes(part)) parts.push(part);
+  }
+  return parts.join("; ");
+}
+
 function collectItem(raw, statusSelector, requirePhoto) {
   let barcode = canonicalCode(raw.barcode);
   const description = normalizeDescription(raw.description).replace(/\s+/g, " ").trim();
@@ -916,7 +948,7 @@ function collectItem(raw, statusSelector, requirePhoto) {
   if (!Number.isFinite(quantity) || quantity < 1) return showMessage(statusSelector, "Informe uma quantidade válida.");
   if (!Number.isInteger(quantity)) return showMessage(statusSelector, "A quantidade deve ser um número inteiro, sem ponto nem vírgula.");
   if (requirePhoto && !photo) return showMessage(statusSelector, "Tire uma foto da mercadoria.");
-  return { barcode, description, quantity, photo, observation: String(raw.observation || "").trim() };
+  return { barcode, description, quantity, photo, observation: joinReference(raw.reference, raw.observation) };
 }
 
 function handleDraftItemAction(event) {
@@ -940,7 +972,10 @@ function handleDraftItemAction(event) {
     syncNoBarcode(false);
     $("#description").value = item.description;
     $("#quantity").value = item.quantity;
-    $("#itemObservation").value = item.observation || "";
+    const parts = splitReference(item.observation);
+    $("#reference").value = parts.reference;
+    $("#reference").dataset.autoReference = "";
+    $("#itemObservation").value = parts.observation;
     currentPhoto = item.photo;
     renderPhotoPreview();
     $("#itemForm .primary-action").textContent = "Salvar alteração";
@@ -1635,6 +1670,7 @@ function resetItemForm() {
   $("#noBarcode").checked = false;
   syncNoBarcode();
   $("#quantity").value = "";
+  $("#reference").dataset.autoReference = "";
   $("#itemForm .primary-action").textContent = "Adicionar item";
   renderPhotoPreview();
 }
