@@ -203,8 +203,13 @@ async function loadProductCatalog() {
   try {
     const loaded = [];
     for (let offset = 0; ; offset += 500) {
-      const { data, error } = await supabaseClient.from("products")
-        .select("barcode, description, updated_at").order("barcode").range(offset, offset + 499);
+      let { data, error } = await supabaseClient.from("products")
+        .select("barcode, description, updated_at, erp_price, erp_reference").order("barcode").range(offset, offset + 499);
+      // Se as colunas do ERP ainda não existem no banco, mostra o cadastro sem elas.
+      if (error && /erp_price|erp_reference/.test(error.message || "")) {
+        ({ data, error } = await supabaseClient.from("products")
+          .select("barcode, description, updated_at").order("barcode").range(offset, offset + 499));
+      }
       if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
       if (error) throw error;
       loaded.push(...(data || []));
@@ -245,8 +250,13 @@ function searchLinkTarget() {
     const query = $("#linkSearch").value.trim().replace(/[,()%*\\]/g, " ");
     results.innerHTML = "";
     if (query.length < 2 || !currentUser) return;
-    const { data, error } = await supabaseClient.from("products").select("barcode, description")
-      .or(`barcode.ilike.%${query}%,description.ilike.%${query}%`).order("description").limit(8);
+    let { data, error } = await supabaseClient.from("products").select("barcode, description, erp_reference")
+      .or(`barcode.ilike.%${query}%,description.ilike.%${query}%,erp_reference.ilike.%${query}%`).order("description").limit(8);
+    // Se a coluna de referência do ERP ainda não existe no banco, procura só por código e descrição.
+    if (error && /erp_reference/.test(error.message || "")) {
+      ({ data, error } = await supabaseClient.from("products").select("barcode, description")
+        .or(`barcode.ilike.%${query}%,description.ilike.%${query}%`).order("description").limit(8));
+    }
     if (error) { $("#linkStatus").textContent = "Não foi possível procurar agora. Tente de novo."; return; }
     // Itens da conferência atual que ainda não foram salvos também podem ser o produto principal.
     const lower = query.toLocaleLowerCase("pt-BR");
@@ -255,13 +265,13 @@ function searchLinkTarget() {
       (item.barcode.toLocaleLowerCase("pt-BR").includes(lower) || String(item.description || "").toLocaleLowerCase("pt-BR").includes(lower)))
       .map((item) => ({ barcode: canonicalCode(item.barcode), description: item.description, fromDraft: true }));
     const list = [...(data || []), ...fromDraft].slice(0, 10);
-    if (!list.length) { $("#linkStatus").textContent = "Nenhum produto encontrado com esse nome ou código."; return; }
+    if (!list.length) { $("#linkStatus").textContent = "Nenhum produto encontrado com esse nome, referência ou código."; return; }
     $("#linkStatus").textContent = "";
     for (const product of list) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "link-result";
-      button.textContent = `${product.description} (${displayBarcode(product.barcode)})`;
+      button.textContent = `${product.description} (${displayBarcode(product.barcode)})` + (product.erp_reference ? ` - ref. ${product.erp_reference}` : "");
       button.addEventListener("click", () => linkCurrentCode(product.barcode, product.fromDraft));
       results.append(button);
     }
@@ -324,7 +334,8 @@ function renderProductCatalog() {
   const filtered = catalogProducts.filter(product =>
     product.barcode.toLocaleLowerCase("pt-BR").includes(query) ||
     (codesByProduct.get(product.barcode) || []).some(code => code.toLocaleLowerCase("pt-BR").includes(query)) ||
-    product.description.toLocaleLowerCase("pt-BR").includes(query));
+    product.description.toLocaleLowerCase("pt-BR").includes(query) ||
+    String(product.erp_reference || "").toLocaleLowerCase("pt-BR").includes(query));
   const pages = Math.max(1, Math.ceil(filtered.length / catalogPageSize));
   catalogPage = Math.min(catalogPage, pages - 1);
   $("#productCatalogCount").textContent = filtered.length + " de " + catalogProducts.length + " produtos";
@@ -333,6 +344,8 @@ function renderProductCatalog() {
       ? "<img loading=\"lazy\" src=\"" + escapeHtml(product.photo_url) + "\" alt=\"Foto de " + escapeHtml(product.description) + "\">"
       : "<span>Sem foto</span>") + "</div></td><td>" + escapeHtml(displayBarcode(product.barcode)) + "</td><td>" + escapeHtml(product.description) +
       "</td><td>" + escapeHtml(formatUnitPrice(product.price)) +
+      "</td><td>" + escapeHtml(product.erp_price == null ? "-" : formatUnitPrice(product.erp_price)) +
+      "</td><td>" + escapeHtml(product.erp_reference || "-") +
       "</td><td>" + (codesByProduct.get(product.barcode) || []).map(code => "<span class=\"extra-code\">" + escapeHtml(code) +
       " <button type=\"button\" class=\"unlink-code\" data-code=\"" + escapeHtml(code) + "\" aria-label=\"Desvincular " + escapeHtml(code) + "\">×</button></span>").join(" ") +
       "</td><td>" + escapeHtml(product.updated_at ? formatDate(product.updated_at) : "-") + "</td></tr>").join("");
