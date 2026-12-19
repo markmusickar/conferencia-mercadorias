@@ -1674,27 +1674,13 @@ async function startOrderScanner() {
 async function startScannerFor(config) {
   if (!window.isSecureContext || !window.Html5Qrcode) return openPhotoScanner();
   try {
-    // Na consulta de preço, só códigos de barras de produto (mais rápido de reconhecer).
-    const fast = scannerMode === "lookup";
-    const formats = window.Html5QrcodeSupportedFormats;
-    scanner = new Html5Qrcode(config.readerId, fast && formats ? {
-      formatsToSupport: [formats.EAN_13, formats.EAN_8, formats.UPC_A, formats.UPC_E, formats.CODE_128, formats.CODE_39, formats.ITF],
-      useBarCodeDetectorIfSupported: true,
-      verbose: false
-    } : undefined);
+    scanner = new Html5Qrcode(config.readerId);
     $(config.readerSelector).classList.add("active");
     $(config.fallbackSelector).hidden = true;
     $(config.startSelector).disabled = true;
     $(config.stopSelector).disabled = false;
     setScanStatus("Aponte a câmera para o código.");
-    if (fast) {
-      const box = (width, height) => ({ width: Math.floor(width * 0.9), height: Math.floor(Math.min(height * 0.6, width * 0.45)) });
-      await scanner.start({ facingMode: "environment" },
-        { fps: 20, qrbox: box, disableFlip: true, videoConstraints: { width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: "continuous" }] } },
-        handleBarcode);
-    } else {
-      await scanner.start({ facingMode: "environment" }, { fps: 8, qrbox: { width: 280, height: 150 } }, handleBarcode);
-    }
+    await scanner.start({ facingMode: "environment" }, { fps: 8, qrbox: { width: 280, height: 150 } }, handleBarcode);
   } catch (error) {
     await stopScanner();
     openPhotoScanner();
