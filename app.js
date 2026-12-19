@@ -413,6 +413,43 @@ async function runLookup() {
   }).join("");
 }
 
+let lookupScanner = null;
+async function stopLookupCamera() {
+  if (lookupScanner) {
+    try { await lookupScanner.stop(); } catch (error) { /* ainda não iniciou */ }
+    try { await lookupScanner.clear(); } catch (error) { /* já limpo */ }
+    lookupScanner = null;
+  }
+  $("#lookupReader").classList.remove("active");
+  $("#lookupScannerBox").hidden = true;
+  $("#lookupCamera").textContent = "Ler código com a câmera";
+}
+
+async function toggleLookupCamera() {
+  if (lookupScanner) return stopLookupCamera();
+  if (!window.isSecureContext || !window.Html5Qrcode) {
+    $("#lookupStatus").textContent = "A câmera ao vivo não está disponível aqui. Use \"Tirar foto do código\".";
+    return;
+  }
+  try {
+    $("#lookupScannerBox").hidden = false;
+    $("#lookupReader").classList.add("active");
+    lookupScanner = new Html5Qrcode("lookupReader");
+    $("#lookupCamera").textContent = "Parar câmera";
+    $("#lookupStatus").textContent = "Aponte a câmera para o código de barras.";
+    await lookupScanner.start({ facingMode: "environment" }, { fps: 10, qrbox: { width: 280, height: 150 } }, (value) => {
+      const code = String(value || "").trim();
+      if (!code) return;
+      $("#lookupSearch").value = code;
+      stopLookupCamera();
+      runLookup();
+    });
+  } catch (error) {
+    await stopLookupCamera();
+    $("#lookupStatus").textContent = "Não consegui abrir a câmera (permita o acesso à câmera no navegador). Use \"Tirar foto do código\".";
+  }
+}
+
 async function lookupFromPhoto() {
   const file = $("#lookupPhotoInput").files?.[0];
   if (!file || !window.Html5Qrcode) return;
@@ -432,7 +469,8 @@ function bindEvents() {
   $("#lookupSearch").addEventListener("input", () => { clearTimeout(lookupTimer); lookupTimer = setTimeout(runLookup, 300); });
   $("#lookupSearch").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); clearTimeout(lookupTimer); runLookup(); } });
   $("#lookupClear").addEventListener("click", () => { $("#lookupSearch").value = ""; $("#lookupResults").innerHTML = ""; $("#lookupStatus").textContent = ""; $("#lookupSearch").focus(); });
-  $("#lookupPhoto").addEventListener("click", () => { $("#lookupPhotoInput").value = ""; $("#lookupPhotoInput").click(); });
+  $("#lookupCamera").addEventListener("click", toggleLookupCamera);
+  $("#lookupPhoto").addEventListener("click", () => { stopLookupCamera(); $("#lookupPhotoInput").value = ""; $("#lookupPhotoInput").click(); });
   $("#lookupPhotoInput").addEventListener("change", lookupFromPhoto);
   $("#productCatalogRows").addEventListener("error", event => {
     if (event.target.tagName !== "IMG") return;
@@ -729,6 +767,7 @@ function showView(name) {
   }
   if (name === "orders") renderOrders();
   if (name === "compare") renderCompareOptions();
+  if (name !== "lookup") stopLookupCamera();
   if (name === "lookup") setTimeout(() => $("#lookupSearch")?.focus(), 50);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
