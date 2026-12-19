@@ -447,65 +447,13 @@ async function runLookup() {
   }).join("");
 }
 
-let lookupScanner = null;
-async function stopLookupCamera() {
-  if (lookupScanner) {
-    try { await lookupScanner.stop(); } catch (error) { /* ainda não iniciou */ }
-    try { await lookupScanner.clear(); } catch (error) { /* já limpo */ }
-    lookupScanner = null;
-  }
-  $("#lookupReader").classList.remove("active");
-  $("#lookupScannerBox").hidden = true;
-  $("#lookupCamera").textContent = "Ler código com a câmera";
-}
-
-async function toggleLookupCamera() {
-  if (lookupScanner) return stopLookupCamera();
-  if (!window.isSecureContext || !window.Html5Qrcode) {
-    $("#lookupStatus").textContent = "A câmera ao vivo não está disponível aqui. Use \"Tirar foto do código\".";
-    return;
-  }
-  try {
-    $("#lookupScannerBox").hidden = false;
-    $("#lookupReader").classList.add("active");
-    lookupScanner = new Html5Qrcode("lookupReader");
-    $("#lookupCamera").textContent = "Parar câmera";
-    $("#lookupStatus").textContent = "Aponte a câmera para o código de barras.";
-    await lookupScanner.start({ facingMode: "environment" }, { fps: 10, qrbox: { width: 280, height: 150 } }, (value) => {
-      const code = String(value || "").trim();
-      if (!code) return;
-      $("#lookupSearch").value = code;
-      stopLookupCamera();
-      runLookup();
-    });
-  } catch (error) {
-    await stopLookupCamera();
-    $("#lookupStatus").textContent = "Não consegui abrir a câmera (permita o acesso à câmera no navegador). Use \"Tirar foto do código\".";
-  }
-}
-
-async function lookupFromPhoto() {
-  const file = $("#lookupPhotoInput").files?.[0];
-  if (!file || !window.Html5Qrcode) return;
-  const reader = new Html5Qrcode("lookupReader");
-  try {
-    $("#lookupStatus").textContent = "Lendo código...";
-    $("#lookupSearch").value = String(await reader.scanFile(file, false)).trim();
-    runLookup();
-  } catch (error) {
-    $("#lookupStatus").textContent = "Não consegui ler. Tente outra foto ou digite o código.";
-  } finally {
-    try { await reader.clear(); } catch (error) { /* nada para limpar */ }
-  }
-}
-
 function bindEvents() {
   $("#lookupSearch").addEventListener("input", () => { clearTimeout(lookupTimer); lookupTimer = setTimeout(runLookup, 300); });
   $("#lookupSearch").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); clearTimeout(lookupTimer); runLookup(); } });
   $("#lookupClear").addEventListener("click", () => { $("#lookupSearch").value = ""; $("#lookupResults").innerHTML = ""; $("#lookupStatus").textContent = ""; $("#lookupSearch").focus(); });
-  $("#lookupCamera").addEventListener("click", toggleLookupCamera);
-  $("#lookupPhoto").addEventListener("click", () => { stopLookupCamera(); $("#lookupPhotoInput").value = ""; $("#lookupPhotoInput").click(); });
-  $("#lookupPhotoInput").addEventListener("change", lookupFromPhoto);
+  $("#startLookupScan").addEventListener("click", startLookupScanner);
+  $("#stopLookupScan").addEventListener("click", stopScanner);
+  $("#lookupPhotoInput").addEventListener("change", scanCapturedPhoto);
   $("#productCatalogRows").addEventListener("error", event => {
     if (event.target.tagName !== "IMG") return;
     const fallback = document.createElement("span");
@@ -801,7 +749,7 @@ function showView(name) {
   }
   if (name === "orders") renderOrders();
   if (name === "compare") renderCompareOptions();
-  if (name !== "lookup") stopLookupCamera();
+  if (name !== "lookup" && scannerMode === "lookup") stopScanner();
   if (name === "lookup") setTimeout(() => $("#lookupSearch")?.focus(), 50);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -1713,6 +1661,11 @@ async function startScanner() {
   return startScannerFor(getScannerConfig());
 }
 
+async function startLookupScanner() {
+  scannerMode = "lookup";
+  return startScannerFor(getScannerConfig());
+}
+
 async function startOrderScanner() {
   scannerMode = "order";
   return startScannerFor(getScannerConfig());
@@ -1741,15 +1694,15 @@ async function stopScanner() {
     scanner = null;
   }
   $$(".reader-mount").forEach((reader) => reader.classList.remove("active"));
-  ["#scannerFallback", "#orderScannerFallback"].forEach((selector) => {
+  ["#scannerFallback", "#orderScannerFallback", "#lookupScannerFallback"].forEach((selector) => {
     const fallback = $(selector);
     if (fallback) fallback.hidden = false;
   });
-  ["#startScan", "#startOrderScan"].forEach((selector) => {
+  ["#startScan", "#startOrderScan", "#startLookupScan"].forEach((selector) => {
     const button = $(selector);
     if (button) button.disabled = false;
   });
-  ["#stopScan", "#stopOrderScan"].forEach((selector) => {
+  ["#stopScan", "#stopOrderScan", "#stopLookupScan"].forEach((selector) => {
     const button = $(selector);
     if (button) button.disabled = true;
   });
@@ -1781,6 +1734,13 @@ async function handleBarcode(value) {
   const config = getScannerConfig();
   const code = String(value || "").trim();
   if (!code) return;
+  if (scannerMode === "lookup") {
+    $(config.inputSelector).value = code;
+    stopScanner();
+    setScanStatus(`Código lido: ${code}`);
+    runLookup();
+    return;
+  }
   $(scannerMode === "order" ? "#orderNoBarcode" : "#noBarcode").checked = false;
   syncNoBarcode(scannerMode === "order");
   const description = $(config.nextSelector);
@@ -1797,6 +1757,17 @@ async function handleBarcode(value) {
 }
 
 function getScannerConfig() {
+  if (scannerMode === "lookup") return {
+    readerId: "lookupReader",
+    readerSelector: "#lookupReader",
+    fallbackSelector: "#lookupScannerFallback",
+    startSelector: "#startLookupScan",
+    stopSelector: "#stopLookupScan",
+    photoSelector: "#lookupPhotoInput",
+    statusSelector: "#lookupScanStatus",
+    inputSelector: "#lookupSearch",
+    nextSelector: "#lookupSearch"
+  };
   return scannerMode === "order"
     ? {
       readerId: "orderBarcodeReader",
