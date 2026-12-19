@@ -203,8 +203,13 @@ async function loadProductCatalog() {
   try {
     const loaded = [];
     for (let offset = 0; ; offset += 500) {
-      const { data, error } = await supabaseClient.from("products")
-        .select("barcode, description, updated_at").order("barcode").range(offset, offset + 499);
+      let { data, error } = await supabaseClient.from("products")
+        .select("barcode, description, updated_at, erp_price, erp_reference").order("barcode").range(offset, offset + 499);
+      // Se as colunas do ERP ainda não existem no banco, mostra o cadastro sem elas.
+      if (error && /erp_price|erp_reference/.test(error.message || "")) {
+        ({ data, error } = await supabaseClient.from("products")
+          .select("barcode, description, updated_at").order("barcode").range(offset, offset + 499));
+      }
       if (request !== catalogRequest || currentUser?.id !== userId || currentProfile?.role !== "admin") return;
       if (error) throw error;
       loaded.push(...(data || []));
@@ -324,7 +329,8 @@ function renderProductCatalog() {
   const filtered = catalogProducts.filter(product =>
     product.barcode.toLocaleLowerCase("pt-BR").includes(query) ||
     (codesByProduct.get(product.barcode) || []).some(code => code.toLocaleLowerCase("pt-BR").includes(query)) ||
-    product.description.toLocaleLowerCase("pt-BR").includes(query));
+    product.description.toLocaleLowerCase("pt-BR").includes(query) ||
+    String(product.erp_reference || "").toLocaleLowerCase("pt-BR").includes(query));
   const pages = Math.max(1, Math.ceil(filtered.length / catalogPageSize));
   catalogPage = Math.min(catalogPage, pages - 1);
   $("#productCatalogCount").textContent = filtered.length + " de " + catalogProducts.length + " produtos";
@@ -333,6 +339,8 @@ function renderProductCatalog() {
       ? "<img loading=\"lazy\" src=\"" + escapeHtml(product.photo_url) + "\" alt=\"Foto de " + escapeHtml(product.description) + "\">"
       : "<span>Sem foto</span>") + "</div></td><td>" + escapeHtml(displayBarcode(product.barcode)) + "</td><td>" + escapeHtml(product.description) +
       "</td><td>" + escapeHtml(formatUnitPrice(product.price)) +
+      "</td><td>" + escapeHtml(product.erp_price == null ? "-" : formatUnitPrice(product.erp_price)) +
+      "</td><td>" + escapeHtml(product.erp_reference || "-") +
       "</td><td>" + (codesByProduct.get(product.barcode) || []).map(code => "<span class=\"extra-code\">" + escapeHtml(code) +
       " <button type=\"button\" class=\"unlink-code\" data-code=\"" + escapeHtml(code) + "\" aria-label=\"Desvincular " + escapeHtml(code) + "\">×</button></span>").join(" ") +
       "</td><td>" + escapeHtml(product.updated_at ? formatDate(product.updated_at) : "-") + "</td></tr>").join("");
