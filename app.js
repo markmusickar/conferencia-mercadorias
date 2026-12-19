@@ -250,8 +250,13 @@ function searchLinkTarget() {
     const query = $("#linkSearch").value.trim().replace(/[,()%*\\]/g, " ");
     results.innerHTML = "";
     if (query.length < 2 || !currentUser) return;
-    const { data, error } = await supabaseClient.from("products").select("barcode, description")
-      .or(`barcode.ilike.%${query}%,description.ilike.%${query}%`).order("description").limit(8);
+    let { data, error } = await supabaseClient.from("products").select("barcode, description, erp_reference")
+      .or(`barcode.ilike.%${query}%,description.ilike.%${query}%,erp_reference.ilike.%${query}%`).order("description").limit(8);
+    // Se a coluna de referência do ERP ainda não existe no banco, procura só por código e descrição.
+    if (error && /erp_reference/.test(error.message || "")) {
+      ({ data, error } = await supabaseClient.from("products").select("barcode, description")
+        .or(`barcode.ilike.%${query}%,description.ilike.%${query}%`).order("description").limit(8));
+    }
     if (error) { $("#linkStatus").textContent = "Não foi possível procurar agora. Tente de novo."; return; }
     // Itens da conferência atual que ainda não foram salvos também podem ser o produto principal.
     const lower = query.toLocaleLowerCase("pt-BR");
@@ -260,13 +265,13 @@ function searchLinkTarget() {
       (item.barcode.toLocaleLowerCase("pt-BR").includes(lower) || String(item.description || "").toLocaleLowerCase("pt-BR").includes(lower)))
       .map((item) => ({ barcode: canonicalCode(item.barcode), description: item.description, fromDraft: true }));
     const list = [...(data || []), ...fromDraft].slice(0, 10);
-    if (!list.length) { $("#linkStatus").textContent = "Nenhum produto encontrado com esse nome ou código."; return; }
+    if (!list.length) { $("#linkStatus").textContent = "Nenhum produto encontrado com esse nome, referência ou código."; return; }
     $("#linkStatus").textContent = "";
     for (const product of list) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "link-result";
-      button.textContent = `${product.description} (${displayBarcode(product.barcode)})`;
+      button.textContent = `${product.description} (${displayBarcode(product.barcode)})` + (product.erp_reference ? ` - ref. ${product.erp_reference}` : "");
       button.addEventListener("click", () => linkCurrentCode(product.barcode, product.fromDraft));
       results.append(button);
     }
