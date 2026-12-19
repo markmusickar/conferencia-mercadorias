@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261218-leitor-identico">
+    <link rel="stylesheet" href="styles.css?v=20261219-referencia">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -117,6 +117,7 @@
             </details>
             <p id="lossBarcodeTotal" class="help-text" role="status" hidden></p>
             <label>Descrição<input id="description" placeholder="Ex.: Caixa de parafusos 10 mm" required></label>
+            <label>Referência<input id="reference" maxlength="60" autocomplete="off" placeholder="Referência do produto (ajuda a achar no ERP)"></label>
             <div class="field-grid">
               <label>Quantidade<input id="quantity" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off" placeholder="Digite a quantidade" required><span class="help-text">Atenção: só número inteiro, sem ponto nem vírgula. Confira a quantidade antes de adicionar.</span></label>
               <label>Foto da mercadoria<input id="photo" type="file" accept="image/*" capture="environment"></label>
@@ -430,6 +431,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261218-leitor-identico"></script>
+    <script src="app.js?v=20261219-referencia"></script>
   </body>
 </html>
