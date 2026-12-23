@@ -29,6 +29,7 @@ async function search() {
     const none = p.erp_price == null;
     return `<article class="lookup-card"><div class="lookup-main"><h3>${escapeHtml(p.description)}</h3>` +
       `<p class="code-line">Código: ${escapeHtml(displayBarcode(p.barcode))}</p>` +
+      (p.erp_id ? `<p class="code-line">ID: ${escapeHtml(p.erp_id)}</p>` : "") +
       (p.erp_reference ? `<p class="code-line">Referência: ${escapeHtml(p.erp_reference)}</p>` : "") +
       `</div><strong class="lookup-price${none ? " none" : ""}">${none ? "Sem preço no ERP" : escapeHtml(money(p.erp_price))}</strong></article>`;
   }).join("");
