@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261231-soma-precos">
+    <link rel="stylesheet" href="styles.css?v=20261231-imprimir-compartilha">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -440,6 +440,13 @@
       </article>
     </template>
 
+    <dialog id="reportDialog" class="report-dialog" aria-label="Relatório">
+      <div class="report-bar">
+        <button type="button" id="reportBack" class="secondary-action">Voltar</button>
+        <button type="button" id="reportPrint" class="primary-action">Imprimir / salvar PDF</button>
+      </div>
+      <iframe id="reportFrame" title="Relatório"></iframe>
+    </dialog>
     <dialog id="shareDialog" class="share-dialog" aria-labelledby="shareStatus">
       <p id="shareStatus" role="status"></p>
       <button type="button" id="shareSend" class="primary-action" hidden>Compartilhar</button>
@@ -451,6 +458,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261231-soma-precos"></script>
+    <script src="app.js?v=20261231-imprimir-compartilha"></script>
   </body>
 </html>

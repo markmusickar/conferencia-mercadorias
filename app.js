@@ -629,6 +629,9 @@ function bindEvents() {
   $("#priceOnlyMissing").addEventListener("change", filterPriceRows);
   $("#savePrices").addEventListener("click", savePrices);
   $("#printPrices").addEventListener("click", printPrices);
+  $("#reportBack").addEventListener("click", closeReportOnPage);
+  $("#reportPrint").addEventListener("click", () => reportPrintAction?.());
+  $("#reportDialog").addEventListener("cancel", (event) => { event.preventDefault(); closeReportOnPage(); });
   $("#shareSend").addEventListener("click", sendSharedPdf);
   $("#shareView").addEventListener("click", viewSharedReport);
   $("#shareClose").addEventListener("click", closeShareDialog);
@@ -1491,7 +1494,7 @@ async function exportOrderExcel(order) {
 
 function conferenceReport(conference) {
   // Preço de venda só para quem pode ver (administrador e compras) e só em conferência, não em perdas.
-  // O preço de compra nunca entra neste PDF, porque ele é feito para ser enviado a outras pessoas.
+  // O preço de compra nunca entra neste PDF; ele só sai no "PDF com preços" (printPrices), para o administrador.
   const showPrice = canPrice() && conference.kind !== "loss";
   return {
     showPrice,
@@ -1511,7 +1514,7 @@ function exportPdf(conference) {
   });
 }
 
-// ---- PDF com fotos: no celular gera o arquivo e abre o menu de compartilhar; no computador abre na tela.
+// ---- PDF com fotos e PDF com preços: no celular gera o arquivo e abre o menu de compartilhar; no computador abre na tela.
 let shareJob = null;
 
 function canSharePdf() {
@@ -1521,21 +1524,35 @@ function canSharePdf() {
   catch (_) { return false; }
 }
 
-async function openPdf(conference) {
+function openPdf(conference) {
   if (!canSharePdf()) return exportPdf(conference);
-  const job = shareJob = { conference, file: null };
+  const { showPrice, saved, ...report } = conferenceReport(conference);
+  return shareReport({
+    ...report,
+    fileName: conference.invoice,
+    photos: conference.items.map((item) => item.photo),
+    rows: conference.items.map((item) => [codesLines(item.barcode), item.description, item.quantity, ...(showPrice ? [formatUnitPrice(saved?.get(item.barcode))] : []), "", item.observation || ""])
+  }, () => exportPdf(conference));
+}
+
+function codesLines(main) { return allCodes(main).map(displayBarcode).join("\n"); }
+
+// report.rows em texto simples, com a célula "Foto" vazia; view abre o mesmo relatório na tela.
+async function shareReport(report, view, viewLabel = "Abrir na tela") {
+  $("#shareView").textContent = viewLabel;
+  const job = shareJob = { view, file: null };
   $("#shareStatus").textContent = "Preparando o PDF...";
   $("#shareSend").hidden = $("#shareView").hidden = true;
   $("#shareDialog").showModal();
   try {
-    const file = await buildPdfFile(conference, (done, total) => {
+    const file = await buildPdfFile(report, (done, total) => {
       if (shareJob === job) $("#shareStatus").textContent = `Preparando o PDF... foto ${done} de ${total}`;
     });
     if (shareJob !== job) return;
     job.file = file;
   } catch (_) {
     if (shareJob !== job) return;
-    $("#shareStatus").textContent = "Não foi possível gerar o arquivo. Você ainda pode abrir na tela.";
+    $("#shareStatus").textContent = "Não foi possível gerar o arquivo. Use o outro botão abaixo.";
     $("#shareView").hidden = false;
     return;
   }
@@ -1559,9 +1576,9 @@ async function sendSharedPdf() {
 }
 
 function viewSharedReport() {
-  const conference = shareJob?.conference;
+  const view = shareJob?.view;
   closeShareDialog();
-  if (conference) exportPdf(conference);
+  view?.();
 }
 
 function closeShareDialog() {
@@ -1605,17 +1622,15 @@ async function pdfPhoto(url) {
   finally { if (objectUrl) URL.revokeObjectURL(objectUrl); }
 }
 
-async function buildPdfFile(conference, onProgress) {
-  const report = conferenceReport(conference);
-  const items = conference.items;
-  const photos = new Array(items.length).fill(null);
-  const pending = items.map((item, index) => index).filter((index) => items[index].photo);
+async function buildPdfFile(report, onProgress) {
+  const photos = new Array(report.rows.length).fill(null);
+  const pending = report.rows.map((row, index) => index).filter((index) => report.photos[index]);
   const total = pending.length;
   let done = 0;
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (pending.length) {
       const index = pending.shift();
-      photos[index] = await pdfPhoto(items[index].photo);
+      photos[index] = await pdfPhoto(report.photos[index]);
       onProgress(++done, total);
     }
   }));
@@ -1630,20 +1645,19 @@ async function buildPdfFile(conference, onProgress) {
     y += lines.length * 5;
   }
   const photoColumn = report.headers.indexOf("Foto");
+  const widths = { "Código": 31, "Qtd.": 13, "Preço de compra": 24, "Preço de venda": 24, "Foto": 34, "Observação": 36 };
+  const columnStyles = Object.fromEntries(report.headers.map((header, index) => [index, widths[header] ? { cellWidth: widths[header] } : { fontStyle: "bold" }]));
   doc.autoTable({
     startY: y + 2,
     margin: 12,
     head: [report.headers],
-    body: items.map((item, index) => [
-      allCodes(item.barcode).map(displayBarcode).join("\n"), item.description, String(item.quantity),
-      ...(report.showPrice ? [formatUnitPrice(report.saved?.get(item.barcode))] : []),
-      photos[index] ? "" : item.photo ? "Foto não carregou" : "Sem foto", item.observation || ""
-    ].map(pdfText)),
+    body: report.rows.map((row, index) => row.map((cell, column) =>
+      pdfText(column !== photoColumn ? cell : photos[index] ? "" : report.photos[index] ? "Foto não carregou" : "Sem foto"))),
     theme: "grid",
     rowPageBreak: "avoid",
     styles: { font: "helvetica", fontSize: 9, cellPadding: 2, valign: "middle", overflow: "linebreak", textColor: [31, 41, 51], lineColor: [203, 213, 225], lineWidth: 0.2 },
     headStyles: { fillColor: [15, 118, 110], textColor: 255 },
-    columnStyles: { 0: { cellWidth: 31 }, 1: { fontStyle: "bold" }, 2: { cellWidth: 13 }, ...(report.showPrice ? { 3: { cellWidth: 24 } } : {}), [photoColumn]: { cellWidth: 34 }, [photoColumn + 1]: { cellWidth: 36 } },
+    columnStyles,
     didParseCell: ({ section, column, row, cell }) => {
       if (section === "body" && column.index === photoColumn && photos[row.index]) cell.styles.minCellHeight = 26;
     },
@@ -1653,9 +1667,16 @@ async function buildPdfFile(conference, onProgress) {
     }
   });
   let footerY = doc.lastAutoTable.finalY + 7;
-  if (footerY > 285) { doc.addPage(); footerY = 17; }
+  const totals = report.totals || [];
+  if (footerY + totals.length * 6 > 285) { doc.addPage(); footerY = 17; }
+  doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(31, 41, 51);
+  for (const [label, value] of totals) {
+    doc.text(pdfText(`${label}: ${value}`), 198, footerY, { align: "right" });
+    footerY += 6;
+  }
+  doc.setFont("helvetica", "normal");
   doc.setFontSize(10).setTextColor(100, 116, 139).text(pdfText(report.footer), 12, footerY);
-  return new File([doc.output("blob")], `${safeName(conference.invoice)}.pdf`, { type: "application/pdf" });
+  return new File([doc.output("blob")], `${safeName(report.fileName)}.pdf`, { type: "application/pdf" });
 }
 
 function exportOrderPdf(order) {
@@ -1728,25 +1749,43 @@ function exportComparisonPdf() {
   });
 }
 
-function printReport({ title, meta, headers, rows, footer, totals = [] }) {
+function printReport(report) {
   const printWindow = window.open("", "_blank");
   if (!printWindow) return alert("Permita a abertura de janelas para gerar o PDF.");
+  printWindow.document.write(reportHtml(report));
+  printWindow.document.close();
+}
+
+// Mostra o relatório por cima da página (celular). O botão Imprimir / salvar PDF chama onPrint.
+let reportPrintAction = null;
+function showReportOnPage(report, onPrint) {
+  reportPrintAction = onPrint;
+  $("#reportFrame").srcdoc = reportHtml(report, false);
+  $("#reportDialog").showModal();
+}
+
+function closeReportOnPage() {
+  reportPrintAction = null;
+  $("#reportDialog").close();
+  $("#reportFrame").removeAttribute("srcdoc");
+}
+
+function reportHtml({ title, meta, headers, rows, footer, totals = [] }, withBar = true) {
   const metaHtml = meta.map(([label, value]) => `<p class="meta"><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</p>`).join("");
   const totalsHtml = totals.map(([label, value]) => `<p class="total"><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</p>`).join("");
   const headHtml = headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("");
   const rowsHtml = rows.map((row) => `<tr>${row.map((cell) => `<td>${typeof cell === "number" ? cell : String(cell)}</td>`).join("")}</tr>`).join("");
   const appUrl = JSON.stringify(location.href.split("#")[0]).replace(/</g, "\\u003c");
-  printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
     <style>@page{size:A4;margin:12mm}body{font:12px Arial;color:#1f2933}h1{color:#0f766e;margin-bottom:8px}.meta{margin:3px 0}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #cbd5e1;padding:7px;text-align:left;vertical-align:middle}th{background:#0f766e;color:white}img{width:110px;height:82px;object-fit:cover}.total{margin:10px 0 0;font-size:15px;text-align:right}.footer{margin-top:12px;color:#64748b}.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.bar button{min-height:44px;padding:0 16px;font:600 15px Arial;border:2px solid #0f766e;border-radius:8px;background:#0f766e;color:#fff;cursor:pointer}.bar button.secondary{background:#fff;color:#0f766e}.table-scroll{overflow-x:auto}@media print{.bar,button{display:none}}</style></head><body>
-    <div class="bar"><button type="button" id="voltar">&larr; Voltar às conferências</button><button type="button" id="imprimir" class="secondary">Imprimir / salvar PDF</button></div>
+    ${withBar ? `<div class="bar"><button type="button" id="voltar">&larr; Voltar às conferências</button><button type="button" id="imprimir" class="secondary">Imprimir / salvar PDF</button></div>` : ""}
     <h1>${escapeHtml(title)}</h1>${metaHtml}
     <div class="table-scroll"><table><thead><tr>${headHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>
     ${totalsHtml}<p class="footer">${escapeHtml(footer)}</p>
-    <script>
+    ${withBar ? `<script>
     document.getElementById("voltar").onclick=()=>{window.close();setTimeout(()=>{if(!window.closed)location.href=${appUrl}},250)};
     document.getElementById("imprimir").onclick=()=>window.print();
-    <\/script></body></html>`);
-  printWindow.document.close();
+    <\/script>` : ""}</body></html>`;
 }
 
 function renderAll() {
@@ -2512,7 +2551,7 @@ async function savePrices() {
   } finally { button.disabled = false; }
 }
 
-// PDF para imprimir com os preços. O preço de compra só entra para o administrador e se houver algum preenchido.
+// PDF com os preços: abre na tela; no celular o botão Imprimir / salvar PDF abre o menu de compartilhar. O preço de compra só entra para o administrador e se houver algum preenchido.
 function printPrices() {
   if (!pricing) return;
   if (changedPrices().length) return showMessage("#priceStatus", "Salve os preços antes de imprimir.");
@@ -2527,14 +2566,23 @@ function printPrices() {
     const missing = items.length - priced.length;
     return [label, formatUnitPrice(cents / 100) + (missing ? ` (${missing} ${missing === 1 ? "produto" : "produtos"} sem preço)` : "")];
   };
-  printReport({
+  const report = {
     title: "Conferência com preços",
     meta: [["Nota", pricing.invoice], ["Conferente", pricing.inspector], ["Data", formatDate(pricing.savedAt || pricing.updatedAt)]],
     headers: ["Código", "Descrição", "Qtd.", ...(showCost ? ["Preço de compra"] : []), "Preço de venda", "Foto"],
-    rows: items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, ...(showCost ? [money(costs.get(item.barcode))] : []), money(saved.get(item.barcode)), validProductPhoto(item.photo) ? `<img src="${escapeHtml(item.photo)}" alt="Foto">` : "Sem foto"]),
     totals: [...(showCost ? [total("Total de compra", costs)] : []), total("Total de venda", saved)],
     footer: `${items.length} produtos · ${sumUnits(items)} unidades · Total = quantidade x preço`
-  });
+  };
+  const priceCells = (item) => [...(showCost ? [money(costs.get(item.barcode))] : []), money(saved.get(item.barcode))];
+  const htmlRows = items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, ...priceCells(item), validProductPhoto(item.photo) ? `<img src="${escapeHtml(item.photo)}" alt="Foto">` : "Sem foto"]);
+  if (!canSharePdf()) return printReport({ ...report, rows: htmlRows });
+  const pdfReport = {
+    ...report,
+    fileName: `${pricing.invoice}-precos`,
+    photos: items.map((item) => item.photo),
+    rows: items.map((item) => [codesLines(item.barcode), item.description, item.quantity, ...priceCells(item), ""])
+  };
+  showReportOnPage({ ...report, rows: htmlRows }, () => shareReport(pdfReport, () => $("#reportFrame").contentWindow.print(), "Imprimir"));
 }
 
 async function exportPricesExcel() {
