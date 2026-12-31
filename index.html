@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261231-preco-compra">
+    <link rel="stylesheet" href="styles.css?v=20261231-imprimir-precos">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -192,7 +192,7 @@
           <label class="loss-archive"><input id="priceOnlyMissing" type="checkbox"> Mostrar só os sem preço</label>
           <p id="costNotice" class="help-text" hidden>O preço de compra não está disponível. Se for a primeira vez, execute o arquivo supabase-preco-compra.sql no Supabase.</p>
           <div id="priceItems" class="items-list"></div>
-          <div class="button-row"><button type="button" id="exportPricesExcel" class="tool-button">Excel para cadastro</button></div>
+          <div class="button-row"><button type="button" id="printPrices" class="tool-button">Imprimir PDF com preços</button><button type="button" id="exportPricesExcel" class="tool-button">Excel para cadastro</button></div>
           <div class="save-conference-bar">
             <button type="button" id="savePrices" class="primary-action save-conference">Salvar preços</button>
             <p id="priceStatus" class="form-status" role="status"></p>
@@ -451,6 +451,6 @@
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261231-preco-compra"></script>
+    <script src="app.js?v=20261231-imprimir-precos"></script>
   </body>
 </html>
