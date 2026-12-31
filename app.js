@@ -31,6 +31,7 @@ let scannerMode = "conference";
 let messageTimer = null;
 let lastComparison = null;
 let prices = new Map();  // id da conferência -> Map(código -> preço de venda)
+let costs = null;        // preço de compra da conferência aberta: Map(código -> preço); null = não disponível
 let pricing = null;      // conferência aberta na tela de preços
 let itemChanges = new Map();  // id da conferência -> alterações de quantidade feitas depois de salvar
 const productLookups = new Map();
@@ -599,7 +600,7 @@ function bindEvents() {
   $("#resetLosses").addEventListener("click", resetLosses);
   $("#refreshLosses").addEventListener("click", async () => { await loadConferences(); renderHistory(); });
   $("#exportLossExcel").addEventListener("click", () => exportExcel(buildLossSummary()));
-  $("#exportLossPdf").addEventListener("click", () => exportPdf(buildLossSummary()));
+  $("#exportLossPdf").addEventListener("click", () => openPdf(buildLossSummary()));
   $("#barcode").addEventListener("input", showLossBarcodeTotal);
   setInterval(async () => {
     if (currentUser && !savingRecord && document.visibilityState === "visible" && $(".tab-button.active")?.dataset.view === "losses") {
@@ -627,6 +628,10 @@ function bindEvents() {
   $("#priceItems").addEventListener("keydown", focusNextPrice);
   $("#priceOnlyMissing").addEventListener("change", filterPriceRows);
   $("#savePrices").addEventListener("click", savePrices);
+  $("#shareSend").addEventListener("click", sendSharedPdf);
+  $("#shareView").addEventListener("click", viewSharedReport);
+  $("#shareClose").addEventListener("click", closeShareDialog);
+  $("#shareDialog").addEventListener("cancel", closeShareDialog);
   $("#exportPricesExcel").addEventListener("click", exportPricesExcel);
   $("#closePrices").addEventListener("click", () => showView("history"));
   window.addEventListener("beforeunload", (event) => { if (changedPrices().length) event.preventDefault(); });
@@ -669,6 +674,8 @@ async function login(event) {
 async function logout() {
   if (changedPrices().length && !confirm("Há preços não salvos. Sair mesmo assim?")) return;
   pricing = null;
+  costs = null;
+  $("#priceItems").innerHTML = "";
   prices = new Map();
   catalogRequest += 1;
   catalogProducts = [];
@@ -1206,7 +1213,7 @@ function handleConferenceAction(event) {
   if (!conference) return;
   if (button.classList.contains("open-conference")) openConference(conference);
   if (button.classList.contains("export-excel")) exportExcel(conference);
-  if (button.classList.contains("export-pdf")) exportPdf(conference);
+  if (button.classList.contains("export-pdf")) openPdf(conference);
   if (button.classList.contains("delete-conference")) deleteConference(conference);
   if (button.classList.contains("price-conference")) openPrices(conference);
 }
@@ -1481,17 +1488,173 @@ async function exportOrderExcel(order) {
   downloadBlob(buffer, `${safeName(order.number)}-pedido.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 }
 
-function exportPdf(conference) {
-  // Preço só para quem pode ver (administrador e compras) e só em conferência, não em perdas.
+function conferenceReport(conference) {
+  // Preço de venda só para quem pode ver (administrador e compras) e só em conferência, não em perdas.
+  // O preço de compra nunca entra no PDF, porque ele é feito para ser enviado a outras pessoas.
   const showPrice = canPrice() && conference.kind !== "loss";
-  const saved = prices.get(conference.id);
-  printReport({
+  return {
+    showPrice,
+    saved: prices.get(conference.id),
     title: conference.kind === "loss" ? "Registro de perdas" : "Conferência de mercadorias",
     meta: [[conference.kind === "loss" ? "Identificação" : "Nota", conference.invoice], ["Conferente", conference.inspector], ["Data", formatDate(conference.savedAt || conference.updatedAt)]],
     headers: ["Código", "Descrição", "Qtd.", ...(showPrice ? ["Preço de venda"] : []), "Foto", "Observação"],
-    rows: conference.items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, ...(showPrice ? [formatUnitPrice(saved?.get(item.barcode))] : []), item.photo ? `<img src="${item.photo}" alt="Foto">` : "Sem foto", escapeHtml(item.observation || "")]),
     footer: `${conference.items.length} itens · ${sumUnits(conference.items)} unidades`
+  };
+}
+
+function exportPdf(conference) {
+  const { showPrice, saved, ...report } = conferenceReport(conference);
+  printReport({
+    ...report,
+    rows: conference.items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, ...(showPrice ? [formatUnitPrice(saved?.get(item.barcode))] : []), item.photo ? `<img src="${item.photo}" alt="Foto">` : "Sem foto", escapeHtml(item.observation || "")])
   });
+}
+
+// ---- PDF com fotos: no celular gera o arquivo e abre o menu de compartilhar; no computador abre na tela.
+let shareJob = null;
+
+function canSharePdf() {
+  if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))) return false;
+  if (typeof window.jspdf?.jsPDF?.API?.autoTable !== "function") return false;
+  try { return Boolean(navigator.canShare?.({ files: [new File(["x"], "teste.pdf", { type: "application/pdf" })] })); }
+  catch (_) { return false; }
+}
+
+async function openPdf(conference) {
+  if (!canSharePdf()) return exportPdf(conference);
+  const job = shareJob = { conference, file: null };
+  $("#shareStatus").textContent = "Preparando o PDF...";
+  $("#shareSend").hidden = $("#shareView").hidden = true;
+  $("#shareDialog").showModal();
+  try {
+    const file = await buildPdfFile(conference, (done, total) => {
+      if (shareJob === job) $("#shareStatus").textContent = `Preparando o PDF... foto ${done} de ${total}`;
+    });
+    if (shareJob !== job) return;
+    job.file = file;
+  } catch (_) {
+    if (shareJob !== job) return;
+    $("#shareStatus").textContent = "Não foi possível gerar o arquivo. Você ainda pode abrir na tela.";
+    $("#shareView").hidden = false;
+    return;
+  }
+  await sendSharedPdf();
+}
+
+async function sendSharedPdf() {
+  const job = shareJob;
+  if (!job?.file) return;
+  $("#shareSend").disabled = true;
+  try {
+    await navigator.share({ files: [job.file] });
+    if (shareJob === job) closeShareDialog();
+  } catch (error) {
+    if (shareJob !== job) return;
+    if (error?.name === "AbortError") return closeShareDialog();
+    // Se as fotos demoram, o celular exige um novo toque para abrir o menu de compartilhar.
+    $("#shareStatus").textContent = "PDF pronto. Toque em Compartilhar.";
+    $("#shareSend").hidden = $("#shareView").hidden = false;
+  } finally { $("#shareSend").disabled = false; }
+}
+
+function viewSharedReport() {
+  const conference = shareJob?.conference;
+  closeShareDialog();
+  if (conference) exportPdf(conference);
+}
+
+function closeShareDialog() {
+  shareJob = null;
+  if ($("#shareDialog").open) $("#shareDialog").close();
+}
+
+// A fonte padrão do PDF só tem os caracteres do português; os outros (ex.: emoji) são trocados ou retirados.
+function pdfText(value) {
+  return String(value ?? "").normalize("NFC").replace(/[\u2013\u2014]/g, "-").replace(/\u2192/g, "->")
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[^\n\u0020-\u007e\u00a0-\u00ff]/g, "");
+}
+
+// Foto reduzida e cortada no tamanho da célula, para o arquivo ficar leve de enviar.
+async function pdfPhoto(url) {
+  if (!validProductPhoto(url)) return null;
+  const load = async (cache) => {
+    const response = await fetch(url, { cache, signal: AbortSignal.timeout?.(15000) });
+    if (!response.ok) throw new Error("foto");
+    return response.blob();
+  };
+  let objectUrl = "";
+  try {
+    const blob = await load("default").catch(() => load("reload"));
+    objectUrl = URL.createObjectURL(blob);
+    const image = new Image();
+    image.src = objectUrl;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 440;
+    canvas.height = 328;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const scale = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+    const width = image.naturalWidth * scale;
+    const height = image.naturalHeight * scale;
+    context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    return canvas.toDataURL("image/jpeg", 0.75);
+  } catch (_) { return null; }
+  finally { if (objectUrl) URL.revokeObjectURL(objectUrl); }
+}
+
+async function buildPdfFile(conference, onProgress) {
+  const report = conferenceReport(conference);
+  const items = conference.items;
+  const photos = new Array(items.length).fill(null);
+  const pending = items.map((item, index) => index).filter((index) => items[index].photo);
+  const total = pending.length;
+  let done = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (pending.length) {
+      const index = pending.shift();
+      photos[index] = await pdfPhoto(items[index].photo);
+      onProgress(++done, total);
+    }
+  }));
+
+  const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+  doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(15, 118, 110).text(report.title, 12, 17);
+  doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(31, 41, 51);
+  let y = 24;
+  for (const [label, value] of report.meta) {
+    const lines = doc.splitTextToSize(pdfText(`${label}: ${value}`), 186);
+    doc.text(lines, 12, y);
+    y += lines.length * 5;
+  }
+  const photoColumn = report.headers.indexOf("Foto");
+  doc.autoTable({
+    startY: y + 2,
+    margin: 12,
+    head: [report.headers],
+    body: items.map((item, index) => [
+      allCodes(item.barcode).map(displayBarcode).join("\n"), item.description, String(item.quantity),
+      ...(report.showPrice ? [formatUnitPrice(report.saved?.get(item.barcode))] : []),
+      photos[index] ? "" : item.photo ? "Foto não carregou" : "Sem foto", item.observation || ""
+    ].map(pdfText)),
+    theme: "grid",
+    rowPageBreak: "avoid",
+    styles: { font: "helvetica", fontSize: 9, cellPadding: 2, valign: "middle", overflow: "linebreak", textColor: [31, 41, 51], lineColor: [203, 213, 225], lineWidth: 0.2 },
+    headStyles: { fillColor: [15, 118, 110], textColor: 255 },
+    columnStyles: { 0: { cellWidth: 31 }, 1: { fontStyle: "bold" }, 2: { cellWidth: 13 }, ...(report.showPrice ? { 3: { cellWidth: 24 } } : {}), [photoColumn]: { cellWidth: 34 }, [photoColumn + 1]: { cellWidth: 36 } },
+    didParseCell: ({ section, column, row, cell }) => {
+      if (section === "body" && column.index === photoColumn && photos[row.index]) cell.styles.minCellHeight = 26;
+    },
+    didDrawCell: ({ section, column, row, cell }) => {
+      if (section !== "body" || column.index !== photoColumn || !photos[row.index]) return;
+      doc.addImage(photos[row.index], "JPEG", cell.x + 2, cell.y + (cell.height - 22.4) / 2, 30, 22.4);
+    }
+  });
+  let footerY = doc.lastAutoTable.finalY + 7;
+  if (footerY > 285) { doc.addPage(); footerY = 17; }
+  doc.setFontSize(10).setTextColor(100, 116, 139).text(pdfText(report.footer), 12, footerY);
+  return new File([doc.output("blob")], `${safeName(conference.invoice)}.pdf`, { type: "application/pdf" });
 }
 
 function exportOrderPdf(order) {
@@ -2190,6 +2353,24 @@ async function loadPrices(conferenceId) {
   return true;
 }
 
+// Preço de compra: opcional e só do administrador (supabase-preco-compra.sql).
+// Devolve null se não puder ler; aí a tela de preços segue funcionando só com o preço de venda.
+function canSeeCost() { return currentProfile?.role === "admin"; }
+
+async function loadCosts(conferenceId) {
+  if (!canSeeCost()) return null;
+  const result = new Map();
+  try {
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await supabaseClient.from("conference_costs").select("barcode, price")
+        .eq("conference_id", conferenceId).order("barcode").range(offset, offset + 999);
+      if (error) return null;
+      for (const row of data || []) result.set(row.barcode, Number(row.price));
+      if (!data || data.length < 1000) return result;
+    }
+  } catch (_) { return null; }
+}
+
 // Um preço por produto, mesmo que ele apareça em mais de uma linha da conferência.
 function groupForPricing(items) {
   const groups = new Map();
@@ -2227,8 +2408,10 @@ async function openPrices(cached) {
   const fresh = await fetchFreshConference(cached.id);
   if (fresh.error || !fresh.record) return alert("Não foi possível abrir a conferência. Verifique a internet e tente de novo.");
   if (!await loadPrices(cached.id)) return alert("Não foi possível carregar os preços. Se for a primeira vez, execute o arquivo supabase-precos.sql no Supabase.");
-  await loadItemChanges(cached.id);
+  const [loadedCosts] = await Promise.all([loadCosts(cached.id), loadItemChanges(cached.id)]);
+  costs = loadedCosts;
   pricing = fresh.record;
+  $("#costNotice").hidden = !canSeeCost() || Boolean(costs);
   $("#priceTitle").textContent = pricing.invoice;
   $("#priceOnlyMissing").checked = false;
   $("#priceStatus").textContent = "";
@@ -2245,12 +2428,16 @@ function renderPriceRows() {
     row.className = "price-card";
     row.innerHTML = `<div class="thumb">${validProductPhoto(item.photo) ? `<img loading="lazy" src="${escapeHtml(item.photo)}" alt="">` : "<span>Sem foto</span>"}</div>
       <div class="price-main"><h3>${escapeHtml(item.description)}</h3><p class="code-line">${codesHtml(item.barcode)}</p><p class="code-line">${item.quantity} un.</p></div>
-      <label>Preço de venda (R$)<input inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0,00"></label>`;
+      <div class="price-fields">
+        ${costs ? `<label>Preço de compra (opcional)<input data-kind="cost" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0,00"></label>` : ""}
+        <label>Preço de venda (R$)<input data-kind="sale" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0,00"></label>
+      </div>`;
     const changed = changeText(changesFor(pricing.id, item.barcode));
     if (changed) row.querySelector(".price-main").append(changeLine(changed));
-    const input = row.querySelector("input");
-    input.dataset.barcode = item.barcode;
-    input.value = input.dataset.saved = priceInputText(saved.get(item.barcode));
+    for (const input of row.querySelectorAll("input")) {
+      input.dataset.barcode = item.barcode;
+      input.value = input.dataset.saved = priceInputText((input.dataset.kind === "cost" ? costs : saved).get(item.barcode));
+    }
     container.append(row);
   }
   updatePriceCount();
@@ -2263,20 +2450,21 @@ function changedPrices() {
 }
 
 function updatePriceCount() {
-  const inputs = $$("#priceItems input");
+  const inputs = $$('#priceItems input[data-kind="sale"]');
   $("#priceCount").textContent = `${inputs.filter((input) => input.value.trim()).length} de ${inputs.length} com preço`;
 }
 
 // Filtra pelo que já está salvo, para a linha não sumir enquanto a pessoa digita.
 function filterPriceRows() {
   const onlyMissing = $("#priceOnlyMissing").checked;
-  $$("#priceItems input").forEach((input) => { input.closest(".price-card").hidden = onlyMissing && Boolean(input.dataset.saved); });
+  $$('#priceItems input[data-kind="sale"]').forEach((input) => { input.closest(".price-card").hidden = onlyMissing && Boolean(input.dataset.saved); });
 }
 
 function focusNextPrice(event) {
   if (event.key !== "Enter") return;
   event.preventDefault();
-  const inputs = $$("#priceItems input").filter((input) => !input.closest(".price-card").hidden);
+  // Vai para o mesmo campo do próximo produto (compra com compra, venda com venda).
+  const inputs = $$("#priceItems input").filter((input) => input.dataset.kind === event.target.dataset.kind && !input.closest(".price-card").hidden);
   const next = inputs[inputs.indexOf(event.target) + 1];
   if (next) next.focus();
   else event.target.blur();
@@ -2286,11 +2474,11 @@ function focusNextPrice(event) {
 async function savePrices() {
   const changed = changedPrices();
   if (!changed.length) return showMessage("#priceStatus", "Nenhum preço novo para salvar.");
-  const upserts = [];
-  const removals = [];
+  const tables = { sale: { name: "conference_prices", upserts: [], removals: [] }, cost: { name: "conference_costs", upserts: [], removals: [] } };
   const now = new Date().toISOString();
   for (const input of changed) {
     const text = input.value.trim();
+    const { upserts, removals } = tables[input.dataset.kind];
     if (!text) { removals.push(input.dataset.barcode); continue; }
     const price = parseUnitPrice(text);
     if (!(price > 0)) return showMessage("#priceStatus", "Preço inválido. Use um valor como 12,50.", input);
@@ -2301,17 +2489,20 @@ async function savePrices() {
   button.disabled = true;
   showMessage("#priceStatus", "Salvando preços...");
   try {
-    if (upserts.length) {
-      const { error } = await supabaseClient.from("conference_prices").upsert(upserts, { onConflict: "conference_id,barcode" });
-      if (error) throw error;
+    for (const { name, upserts, removals } of Object.values(tables)) {
+      if (upserts.length) {
+        const { error } = await supabaseClient.from(name).upsert(upserts, { onConflict: "conference_id,barcode" });
+        if (error) throw error;
+      }
+      if (removals.length) {
+        const { error } = await supabaseClient.from(name).delete().eq("conference_id", id).in("barcode", removals);
+        if (error) throw error;
+      }
     }
-    if (removals.length) {
-      const { error } = await supabaseClient.from("conference_prices").delete().eq("conference_id", id).in("barcode", removals);
-      if (error) throw error;
-    }
-    const reloaded = await loadPrices(id);
-    if (!reloaded) throw new Error("recarregar");
+    const [reloaded, reloadedCosts] = await Promise.all([loadPrices(id), costs ? loadCosts(id) : null]);
+    if (!reloaded || (costs && !reloadedCosts)) throw new Error("recarregar");
     if (pricing?.id !== id) return;
+    costs = reloadedCosts;
     renderPriceRows();
     showMessage("#priceStatus", "Preços salvos.");
   } catch (_) {

@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Conferências">
     <meta name="format-detection" content="telephone=no">
     <title>Conferência de Mercadorias</title>
-    <link rel="stylesheet" href="styles.css?v=20261219-atualizar-erp">
+    <link rel="stylesheet" href="styles.css?v=20261231-preco-compra">
   </head>
   <body>
     <section id="loginView" class="login-view">
@@ -190,6 +190,7 @@
             <button type="button" id="closePrices" class="secondary-action small">Voltar</button>
           </div>
           <label class="loss-archive"><input id="priceOnlyMissing" type="checkbox"> Mostrar só os sem preço</label>
+          <p id="costNotice" class="help-text" hidden>O preço de compra não está disponível. Se for a primeira vez, execute o arquivo supabase-preco-compra.sql no Supabase.</p>
           <div id="priceItems" class="items-list"></div>
           <div class="button-row"><button type="button" id="exportPricesExcel" class="tool-button">Excel para cadastro</button></div>
           <div class="save-conference-bar">
@@ -439,9 +440,17 @@
       </article>
     </template>
 
+    <dialog id="shareDialog" class="share-dialog" aria-labelledby="shareStatus">
+      <p id="shareStatus" role="status"></p>
+      <button type="button" id="shareSend" class="primary-action" hidden>Compartilhar</button>
+      <button type="button" id="shareView" class="secondary-action" hidden>Abrir na tela</button>
+      <button type="button" id="shareClose" class="secondary-action">Fechar</button>
+    </dialog>
+    <script defer src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js" crossorigin="anonymous"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
     <script src="https://unpkg.com/html5-qrcode" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-    <script src="app.js?v=20261219-atualizar-erp"></script>
+    <script src="app.js?v=20261231-preco-compra"></script>
   </body>
 </html>
