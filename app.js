@@ -628,6 +628,7 @@ function bindEvents() {
   $("#priceItems").addEventListener("keydown", focusNextPrice);
   $("#priceOnlyMissing").addEventListener("change", filterPriceRows);
   $("#savePrices").addEventListener("click", savePrices);
+  $("#printPrices").addEventListener("click", printPrices);
   $("#shareSend").addEventListener("click", sendSharedPdf);
   $("#shareView").addEventListener("click", viewSharedReport);
   $("#shareClose").addEventListener("click", closeShareDialog);
@@ -1490,7 +1491,7 @@ async function exportOrderExcel(order) {
 
 function conferenceReport(conference) {
   // Preço de venda só para quem pode ver (administrador e compras) e só em conferência, não em perdas.
-  // O preço de compra nunca entra no PDF, porque ele é feito para ser enviado a outras pessoas.
+  // O preço de compra nunca entra neste PDF, porque ele é feito para ser enviado a outras pessoas.
   const showPrice = canPrice() && conference.kind !== "loss";
   return {
     showPrice,
@@ -2508,6 +2509,23 @@ async function savePrices() {
   } catch (_) {
     showMessage("#priceStatus", "Não foi possível salvar. Os valores continuam na tela; tente de novo.");
   } finally { button.disabled = false; }
+}
+
+// PDF para imprimir com os preços. O preço de compra só entra para o administrador e se houver algum preenchido.
+function printPrices() {
+  if (!pricing) return;
+  if (changedPrices().length) return showMessage("#priceStatus", "Salve os preços antes de imprimir.");
+  const saved = prices.get(pricing.id) || new Map();
+  const items = groupForPricing(pricing.items);
+  const showCost = canSeeCost() && Boolean(costs?.size);
+  const money = (value) => value == null ? "" : formatUnitPrice(value);
+  printReport({
+    title: "Conferência com preços",
+    meta: [["Nota", pricing.invoice], ["Conferente", pricing.inspector], ["Data", formatDate(pricing.savedAt || pricing.updatedAt)]],
+    headers: ["Código", "Descrição", "Qtd.", ...(showCost ? ["Preço de compra"] : []), "Preço de venda", "Foto"],
+    rows: items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, ...(showCost ? [money(costs.get(item.barcode))] : []), money(saved.get(item.barcode)), validProductPhoto(item.photo) ? `<img src="${escapeHtml(item.photo)}" alt="Foto">` : "Sem foto"]),
+    footer: `${items.length} produtos · ${sumUnits(items)} unidades`
+  });
 }
 
 async function exportPricesExcel() {

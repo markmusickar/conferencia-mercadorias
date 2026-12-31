@@ -9,7 +9,7 @@ Sistema web para conferir mercadorias recebidas, feito em HTML, CSS e JavaScript
 - Histórico de conferências com busca e exportação para Excel e PDF com fotos
 - Pedidos de compra
 - Preço de venda por item de uma conferência salva (administrador e compras), com Excel para cadastro. Execute `supabase-precos.sql` antes
-- Preço de compra (opcional) por item, na mesma tela de preços. Só o administrador vê e altera, e ele não sai no PDF nem no Excel. Execute `supabase-preco-compra.sql` antes
+- Preço de compra (opcional) por item, na mesma tela de preços. Só o administrador vê e altera, e ele não sai no PDF com fotos nem no Excel. O botão "Imprimir PDF com preços" dessa tela mostra a compra (só para o administrador) e a venda. Execute `supabase-preco-compra.sql` antes
 - PDF com fotos: no celular o botão gera o arquivo PDF e abre o menu de compartilhar (WhatsApp, e-mail...); no computador abre na tela para imprimir ou salvar
 - Aviso de quantidade alterada: quando uma conferência salva é aberta e a quantidade de um item muda, o item mostra "ALTERADO: 10 → 12" com quem alterou e quando (também no histórico e na tela de preços). Execute `supabase-historico-alteracoes.sql` antes
 - Salvar só o que mudou: ao salvar uma conferência já existente, o banco passa a mexer apenas nos itens alterados, incluídos ou removidos (antes apagava e gravava todos de novo). Execute `supabase-salvar-so-alterados.sql` no SQL Editor do Supabase, depois do `supabase-historico-alteracoes.sql`. Para voltar ao modo anterior, rode de novo o `supabase-historico-alteracoes.sql`.
