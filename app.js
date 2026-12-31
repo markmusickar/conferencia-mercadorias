@@ -1728,19 +1728,20 @@ function exportComparisonPdf() {
   });
 }
 
-function printReport({ title, meta, headers, rows, footer }) {
+function printReport({ title, meta, headers, rows, footer, totals = [] }) {
   const printWindow = window.open("", "_blank");
   if (!printWindow) return alert("Permita a abertura de janelas para gerar o PDF.");
   const metaHtml = meta.map(([label, value]) => `<p class="meta"><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</p>`).join("");
+  const totalsHtml = totals.map(([label, value]) => `<p class="total"><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</p>`).join("");
   const headHtml = headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("");
   const rowsHtml = rows.map((row) => `<tr>${row.map((cell) => `<td>${typeof cell === "number" ? cell : String(cell)}</td>`).join("")}</tr>`).join("");
   const appUrl = JSON.stringify(location.href.split("#")[0]).replace(/</g, "\\u003c");
   printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
-    <style>@page{size:A4;margin:12mm}body{font:12px Arial;color:#1f2933}h1{color:#0f766e;margin-bottom:8px}.meta{margin:3px 0}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #cbd5e1;padding:7px;text-align:left;vertical-align:middle}th{background:#0f766e;color:white}img{width:110px;height:82px;object-fit:cover}.footer{margin-top:12px;color:#64748b}.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.bar button{min-height:44px;padding:0 16px;font:600 15px Arial;border:2px solid #0f766e;border-radius:8px;background:#0f766e;color:#fff;cursor:pointer}.bar button.secondary{background:#fff;color:#0f766e}.table-scroll{overflow-x:auto}@media print{.bar,button{display:none}}</style></head><body>
+    <style>@page{size:A4;margin:12mm}body{font:12px Arial;color:#1f2933}h1{color:#0f766e;margin-bottom:8px}.meta{margin:3px 0}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #cbd5e1;padding:7px;text-align:left;vertical-align:middle}th{background:#0f766e;color:white}img{width:110px;height:82px;object-fit:cover}.total{margin:10px 0 0;font-size:15px;text-align:right}.footer{margin-top:12px;color:#64748b}.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.bar button{min-height:44px;padding:0 16px;font:600 15px Arial;border:2px solid #0f766e;border-radius:8px;background:#0f766e;color:#fff;cursor:pointer}.bar button.secondary{background:#fff;color:#0f766e}.table-scroll{overflow-x:auto}@media print{.bar,button{display:none}}</style></head><body>
     <div class="bar"><button type="button" id="voltar">&larr; Voltar às conferências</button><button type="button" id="imprimir" class="secondary">Imprimir / salvar PDF</button></div>
     <h1>${escapeHtml(title)}</h1>${metaHtml}
     <div class="table-scroll"><table><thead><tr>${headHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>
-    <p class="footer">${escapeHtml(footer)}</p>
+    ${totalsHtml}<p class="footer">${escapeHtml(footer)}</p>
     <script>
     document.getElementById("voltar").onclick=()=>{window.close();setTimeout(()=>{if(!window.closed)location.href=${appUrl}},250)};
     document.getElementById("imprimir").onclick=()=>window.print();
@@ -2519,12 +2520,20 @@ function printPrices() {
   const items = groupForPricing(pricing.items);
   const showCost = canSeeCost() && Boolean(costs?.size);
   const money = (value) => value == null ? "" : formatUnitPrice(value);
+  // Soma de quantidade x preço; avisa quantos produtos ficaram fora por não ter preço.
+  const total = (label, values) => {
+    const priced = items.filter((item) => values.has(item.barcode));
+    const cents = priced.reduce((sum, item) => sum + Math.round(item.quantity * values.get(item.barcode) * 100), 0);
+    const missing = items.length - priced.length;
+    return [label, formatUnitPrice(cents / 100) + (missing ? ` (${missing} ${missing === 1 ? "produto" : "produtos"} sem preço)` : "")];
+  };
   printReport({
     title: "Conferência com preços",
     meta: [["Nota", pricing.invoice], ["Conferente", pricing.inspector], ["Data", formatDate(pricing.savedAt || pricing.updatedAt)]],
     headers: ["Código", "Descrição", "Qtd.", ...(showCost ? ["Preço de compra"] : []), "Preço de venda", "Foto"],
     rows: items.map((item) => [codesHtml(item.barcode), `<strong>${escapeHtml(item.description)}</strong>`, item.quantity, ...(showCost ? [money(costs.get(item.barcode))] : []), money(saved.get(item.barcode)), validProductPhoto(item.photo) ? `<img src="${escapeHtml(item.photo)}" alt="Foto">` : "Sem foto"]),
-    footer: `${items.length} produtos · ${sumUnits(items)} unidades`
+    totals: [...(showCost ? [total("Total de compra", costs)] : []), total("Total de venda", saved)],
+    footer: `${items.length} produtos · ${sumUnits(items)} unidades · Total = quantidade x preço`
   });
 }
 
